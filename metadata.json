@@ -1,0 +1,6 @@
+{
+  "name": "Prime Cuts",
+  "description": "Plataforma integral para Prime Cuts Barber Studio (Yeremy Barber): portal de reservas para clientes y dashboard de caja, servicios, agenda y galería con soporte Supabase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

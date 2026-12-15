@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Prime Cuts</string>
+    <string name="studio_full_name">Prime Cuts Barber Studio</string>
+    <string name="barber_subtitle">Atendido por Yeremy Barber — Barbería y estética masculina</string>
+    <string name="hero_headline">Estilo, precisión y elegancia en cada corte</string>
+    <string name="whatsapp_number_display">0412 105 9594</string>
+</resources>
