@@ -138,6 +138,7 @@ class WebPortalJsBridge(
                 JSONObject().apply {
                     put("titulo", g.titulo)
                     put("categoria", g.categoria)
+                    put("imageUrl", g.imageUri ?: "")
                 }
             )
         }
@@ -175,19 +176,15 @@ class WebPortalJsBridge(
             val fecha = obj.optString("fecha")
             val horaInicio = obj.optString("horaInicio")
             val horaFin = obj.optString("horaFin")
-            val target = stateProvider().appointments.firstOrNull { it.tokenReprogramacion == token }
-            if (target != null) {
-                viewModel.bookAlternativeSlot(
+            if (token.isNotBlank()) {
+                viewModel.rescheduleAppointmentByToken(
+                    token = token,
                     slot = TimeSlotOption(
                         fecha = fecha,
                         fechaEtiqueta = fecha,
                         horaInicio = horaInicio,
                         horaFin = horaFin
-                    ),
-                    clienteNombre = target.clienteNombre,
-                    clienteTelefono = target.clienteTelefono,
-                    clienteEmail = target.clienteEmail,
-                    selectedServices = emptyList()
+                    )
                 )
             }
         }
@@ -235,7 +232,7 @@ fun ClientWebPreviewScreen(
         if (SupabaseNetworkClient.isConfigured(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY)) {
             out = out.replace(
                 "const SUPABASE_ANON_KEY = \"\";",
-                "const SUPABASE_ANON_KEY = \"${BuildConfig.SUPABASE_ANON_KEY}\";"
+                "const SUPABASE_ANON_KEY = \"${BuildConfig.SUPABASE_ANON_KEY.trim()}\";"
             )
         }
         out
@@ -247,6 +244,10 @@ fun ClientWebPreviewScreen(
         } else {
             "file:///android_asset/web_portal/index.html"
         }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshQuietly()
     }
 
     LaunchedEffect(state) {
@@ -364,7 +365,12 @@ fun ClientWebPreviewScreen(
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.allowFileAccess = true
-                    webViewClient = WebViewClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            view?.evaluateJavascript("window.refreshFromApp && window.refreshFromApp()", null)
+                        }
+                    }
                     webChromeClient = WebChromeClient()
                     addJavascriptInterface(
                         WebPortalJsBridge(stateProvider = { currentState }, viewModel = viewModel),

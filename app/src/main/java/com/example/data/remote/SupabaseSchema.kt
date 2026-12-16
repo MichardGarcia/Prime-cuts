@@ -86,7 +86,7 @@ ALTER TABLE citas ADD COLUMN IF NOT EXISTS servicio_resumen TEXT NOT NULL DEFAUL
 ALTER TABLE citas ADD COLUMN IF NOT EXISTS fiado_saldado BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE testimonios ADD COLUMN IF NOT EXISTS cliente_nombre TEXT NOT NULL DEFAULT 'Cliente';
 
--- Desactivar RLS para sincronización directa con anon key (prototipo/MVP)
+-- Desactivar RLS y otorgar permisos completos para rol anon/authenticated
 ALTER TABLE configuracion_sistema DISABLE ROW LEVEL SECURITY;
 ALTER TABLE barberos DISABLE ROW LEVEL SECURITY;
 ALTER TABLE servicios DISABLE ROW LEVEL SECURITY;
@@ -97,8 +97,15 @@ ALTER TABLE testimonios DISABLE ROW LEVEL SECURITY;
 ALTER TABLE galeria_cortes DISABLE ROW LEVEL SECURITY;
 
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
-GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated;
-GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.configuracion_sistema TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.barberos TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.servicios TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.clientes TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.citas TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.bloqueos_agenda TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.testimonios TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.galeria_cortes TO anon, authenticated;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
 
 -- Semilla inicial para Yeremy Barber
 INSERT INTO configuracion_sistema (id, tasa_bcv_bs, nombre_barberia, total_cortes_historicos)
@@ -108,5 +115,8 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO barberos (id, nombre, telefono, email)
 VALUES (1, 'Yeremy Barber', '04121059594', 'yeremy@primecuts.studio')
 ON CONFLICT (id) DO NOTHING;
+
+-- Recargar caché de esquema en PostgREST
+NOTIFY pgrst, 'reload schema';
     """.trimIndent()
 }

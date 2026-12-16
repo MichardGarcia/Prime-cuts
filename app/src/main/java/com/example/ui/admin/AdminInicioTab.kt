@@ -22,19 +22,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AttachMoney
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,7 +83,8 @@ fun AdminInicioTab(
     state: PrimeCutsUiState,
     viewModel: PrimeCutsViewModel
 ) {
-    val today = remember { DateSlotUtils.todayIso() }
+    val today = state.todayIso
+    val todayLabel = remember(today) { DateSlotUtils.formatDayLabel(today) }
     val todayAppointments = state.appointments.filter { it.fecha == today }
     val fiadoList = state.appointments.filter {
         it.estado == AppointmentEntity.STATUS_FIADO && !it.fiadoSaldado
@@ -86,19 +92,21 @@ fun AdminInicioTab(
 
     var checkoutTarget by remember { mutableStateOf<AppointmentEntity?>(null) }
     var settleTarget by remember { mutableStateOf<AppointmentEntity?>(null) }
+    var cancelTarget by remember { mutableStateOf<AppointmentEntity?>(null) }
+    var deleteTarget by remember { mutableStateOf<AppointmentEntity?>(null) }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        // Live Daily Cash Counters
+        // Live Daily Cash Counters (filtered strictly for today)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeading(
-                    eyebrow = "Control Diario & Caja",
-                    title = "Resumen de Caja en Vivo",
-                    subtitle = "Tasa BCV: ${formatBs(state.config.tasaBcvBs)} • Cortes completados hoy: ${state.dailyCash.completedCutsToday}"
+                    eyebrow = "Recogido Hoy • $todayLabel",
+                    title = "Resumen de Caja de Hoy",
+                    subtitle = "Tasa BCV: ${formatBs(state.config.tasaBcvBs)} • Cortes hoy: ${state.dailyCash.completedCutsToday}"
                 )
 
                 Row(
@@ -106,13 +114,13 @@ fun AdminInicioTab(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     CashCounterCard(
-                        title = "Efectivo USD",
+                        title = "Efectivo USD (Hoy)",
                         amount = formatUsd(state.dailyCash.totalEfectivoUsd),
                         accent = EmeraldPaid,
                         modifier = Modifier.weight(1f)
                     )
                     CashCounterCard(
-                        title = "Pago Móvil",
+                        title = "Pago Móvil (Hoy)",
                         amount = formatBs(state.dailyCash.totalPagoMovilBs),
                         accent = LuxuryGold,
                         modifier = Modifier.weight(1f)
@@ -124,7 +132,7 @@ fun AdminInicioTab(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     CashCounterCard(
-                        title = "Efectivo Bs",
+                        title = "Efectivo Bs (Hoy)",
                         amount = formatBs(state.dailyCash.totalEfectivoBs),
                         accent = LuxuryAmber,
                         modifier = Modifier.weight(1f)
@@ -139,12 +147,12 @@ fun AdminInicioTab(
             }
         }
 
-        // Today's Appointments with One-Tap Checkout
+        // Today's Appointments ONLY (tomorrow's show tomorrow)
         item {
             SectionHeading(
-                eyebrow = "Agenda de Hoy",
-                title = "Citas y Cobro One-Tap",
-                subtitle = "Toca el botón amarillo [Pendiente] para cobrar en un toque"
+                eyebrow = "Solo Citas de Hoy",
+                title = "Citas de Hoy (${todayAppointments.size})",
+                subtitle = "$todayLabel • Toca [Pendiente] para cobrar, o cancela/elimina si el cliente no asiste"
             )
         }
 
@@ -152,7 +160,7 @@ fun AdminInicioTab(
             item {
                 EmptyAdminCard(
                     icon = Icons.Filled.ContentCut,
-                    message = "No hay citas registradas para hoy todavía."
+                    message = "No hay citas programadas para hoy ($todayLabel)."
                 )
             }
         } else {
@@ -163,7 +171,9 @@ fun AdminInicioTab(
                         if (appt.estado == AppointmentEntity.STATUS_PENDIENTE) {
                             checkoutTarget = appt
                         }
-                    }
+                    },
+                    onCancelClick = { cancelTarget = appt },
+                    onDeleteClick = { deleteTarget = appt }
                 )
             }
         }
@@ -224,6 +234,76 @@ fun AdminInicioTab(
             onDismiss = { settleTarget = null }
         )
     }
+
+    // Confirm Cancel Appointment
+    cancelTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { cancelTarget = null },
+            containerColor = CharcoalCard,
+            title = { Text("Cancelar cita", color = PureWhite) },
+            text = {
+                Text(
+                    "¿Deseas cancelar la cita de ${target.clienteNombre} (${target.horaInicio})? El horario quedará libre para otro cliente.",
+                    color = NeutralLightGray
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.cancelAppointment(target)
+                        cancelTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PendingAmber,
+                        contentColor = ObsidianBlack
+                    ),
+                    modifier = Modifier.testTag("confirm_cancel_appt_btn")
+                ) {
+                    Text("Cancelar cita", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { cancelTarget = null }) {
+                    Text("Volver", color = PureWhite)
+                }
+            }
+        )
+    }
+
+    // Confirm Delete Appointment
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = CharcoalCard,
+            title = { Text("Eliminar cita", color = CrimsonAlert) },
+            text = {
+                Text(
+                    "¿Eliminar permanentemente la cita de ${target.clienteNombre} (${target.horaInicio})?",
+                    color = NeutralLightGray
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteAppointment(target)
+                        deleteTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CrimsonAlert,
+                        contentColor = PureWhite
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_appt_btn")
+                ) {
+                    Text("Eliminar", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text("Volver", color = PureWhite)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -258,11 +338,14 @@ private fun CashCounterCard(
 @Composable
 private fun AppointmentCheckoutCard(
     appointment: AppointmentEntity,
-    onTapStatus: () -> Unit
+    onTapStatus: () -> Unit,
+    onCancelClick: () -> Unit,
+    onDeleteClick: () -> Unit
 ) {
     val isPaid = appointment.estado == AppointmentEntity.STATUS_PAGADO
     val isFiado = appointment.estado == AppointmentEntity.STATUS_FIADO
     val isReprogram = appointment.estado == AppointmentEntity.STATUS_REPROGRAMAR
+    val isCancelled = appointment.estado == AppointmentEntity.STATUS_CANCELADA
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -271,7 +354,7 @@ private fun AppointmentCheckoutCard(
             1.dp,
             when {
                 isPaid -> EmeraldPaid.copy(alpha = 0.55f)
-                isReprogram -> CrimsonAlert.copy(alpha = 0.55f)
+                isReprogram || isCancelled -> CrimsonAlert.copy(alpha = 0.55f)
                 else -> CharcoalBorder
             }
         ),
@@ -279,100 +362,156 @@ private fun AppointmentCheckoutCard(
             .fillMaxWidth()
             .testTag("admin_appt_card_${appointment.id}")
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Filled.Schedule,
-                        contentDescription = null,
-                        tint = LuxuryGold,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.Schedule,
+                            contentDescription = null,
+                            tint = LuxuryGold,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "${appointment.horaInicio} - ${appointment.horaFin}",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                            color = LuxuryGold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "${appointment.horaInicio} - ${appointment.horaFin}",
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
-                        color = LuxuryGold
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = appointment.clienteNombre,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = PureWhite
-                )
-                Text(
-                    text = appointment.servicioResumen,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = NeutralLightGray
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = formatUsd(appointment.montoUsd),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = LuxuryGold
-                    )
-                    Text(
-                        text = formatBs(appointment.montoBs),
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = appointment.clienteNombre,
+                        style = MaterialTheme.typography.titleMedium,
                         color = PureWhite
                     )
+                    Text(
+                        text = appointment.servicioResumen,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = NeutralLightGray
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = formatUsd(appointment.montoUsd),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = LuxuryGold
+                        )
+                        Text(
+                            text = formatBs(appointment.montoBs),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = PureWhite
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                when {
+                    isPaid -> {
+                        Column(horizontalAlignment = Alignment.End) {
+                            StatusPill(
+                                label = "✓ Pagado",
+                                textColor = EmeraldPaid,
+                                backgroundColor = EmeraldPaidSoft
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = paymentMethodLabel(appointment.metodoPago),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = NeutralLightGray
+                            )
+                        }
+                    }
+                    isFiado -> {
+                        StatusPill(
+                            label = "Fiado",
+                            textColor = PendingAmber,
+                            backgroundColor = PendingAmberSoft
+                        )
+                    }
+                    isReprogram -> {
+                        StatusPill(
+                            label = "Reprogramar",
+                            textColor = CrimsonAlert,
+                            backgroundColor = CrimsonAlertSoft
+                        )
+                    }
+                    isCancelled -> {
+                        StatusPill(
+                            label = "Cancelada",
+                            textColor = CrimsonAlert,
+                            backgroundColor = CrimsonAlertSoft
+                        )
+                    }
+                    else -> {
+                        Button(
+                            onClick = onTapStatus,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PendingAmber,
+                                contentColor = ObsidianBlack
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.testTag("one_tap_pay_btn_${appointment.id}")
+                        ) {
+                            Text(
+                                text = "Pendiente",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp)
+                            )
+                        }
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.width(10.dp))
-
-            when {
-                isPaid -> {
-                    Column(horizontalAlignment = Alignment.End) {
-                        StatusPill(
-                            label = "✓ Pagado",
-                            textColor = EmeraldPaid,
-                            backgroundColor = EmeraldPaidSoft
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = paymentMethodLabel(appointment.metodoPago),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            color = NeutralLightGray
-                        )
-                    }
-                }
-                isFiado -> {
-                    StatusPill(
-                        label = "Fiado",
-                        textColor = PendingAmber,
-                        backgroundColor = PendingAmberSoft
-                    )
-                }
-                isReprogram -> {
-                    StatusPill(
-                        label = "Reprogramar",
-                        textColor = CrimsonAlert,
-                        backgroundColor = CrimsonAlertSoft
-                    )
-                }
-                else -> {
-                    Button(
-                        onClick = onTapStatus,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PendingAmber,
-                            contentColor = ObsidianBlack
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                        modifier = Modifier.testTag("one_tap_pay_btn_${appointment.id}")
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (!isPaid && !isCancelled) {
+                    OutlinedButton(
+                        onClick = onCancelClick,
+                        border = BorderStroke(1.dp, PendingAmber.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("cancel_appt_btn_${appointment.id}")
                     ) {
-                        Text(
-                            text = "Pendiente",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp)
+                        Icon(
+                            imageVector = Icons.Filled.Cancel,
+                            contentDescription = null,
+                            tint = PendingAmber,
+                            modifier = Modifier.size(16.dp)
                         )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Cancelar cita", color = PendingAmber, fontSize = 12.sp)
                     }
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+
+                OutlinedButton(
+                    onClick = onDeleteClick,
+                    border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.6f)),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("delete_appt_btn_${appointment.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = "Eliminar cita",
+                        tint = CrimsonAlert,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Eliminar", color = CrimsonAlert, fontSize = 12.sp)
                 }
             }
         }

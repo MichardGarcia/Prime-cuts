@@ -498,30 +498,48 @@
     };
 
     let selectedServiceIds = [1];
-    let selectedDate = new Date().toISOString().slice(0, 10);
+    function localIsoDate(dateObj = new Date()) {
+      const y = dateObj.getFullYear();
+      const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const d = String(dateObj.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    let selectedDate = localIsoDate();
     let selectedTime = "14:00";
     let reviewStars = 5;
     let activeTokenAppointment = null;
+    let tokenModalHandled = false;
 
     function hasSupabase() {
-      return SUPABASE_URL && SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("tu-proyecto")
-        && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.startsWith("YOUR_");
+      const url = (SUPABASE_URL || "").trim();
+      const key = (SUPABASE_ANON_KEY || "").trim();
+      return url.startsWith("https://") && !url.includes("tu-proyecto")
+        && key.length > 0 && !key.startsWith("YOUR_");
     }
 
     function sbHeaders() {
-      return {
-        "apikey": SUPABASE_ANON_KEY,
-        "Authorization": `Bearer ${SUPABASE_ANON_KEY}`,
+      const key = (SUPABASE_ANON_KEY || "").trim();
+      const headers = {
+        "apikey": key,
         "Content-Type": "application/json",
         "Prefer": "return=representation"
       };
+      // Only send Authorization: Bearer for legacy JWT keys (eyJ...).
+      // New Supabase sb_publishable_... keys reject Bearer headers with 401 Invalid JWT.
+      if (key.startsWith("eyJ")) {
+        headers["Authorization"] = `Bearer ${key}`;
+      }
+      return headers;
     }
 
     function parseIso(iso) {
-      if (!iso) return { fecha: selectedDate, hora: "09:00" };
+      const clean = String(iso || "").trim();
+      if (!clean) return { fecha: selectedDate, hora: "09:00" };
+      const sep = clean.length >= 16 ? clean[10] : "";
       return {
-        fecha: iso.slice(0, 10),
-        hora: iso.length >= 16 ? iso.slice(11, 16) : "09:00"
+        fecha: clean.slice(0, 10),
+        hora: clean.length >= 16 && (sep === 'T' || sep === ' ') ? clean.slice(11, 16) : "09:00"
       };
     }
 
@@ -529,13 +547,21 @@
       if (window.AndroidBridge && window.AndroidBridge.getInitialStateJson) {
         try {
           appState = JSON.parse(window.AndroidBridge.getInitialStateJson());
-          if (appState.services.length > 0 && !selectedServiceIds.length) {
-            selectedServiceIds = [appState.services[0].id];
-          }
+          reconcileSelectedServices();
           renderAll();
+          checkUrlToken();
         } catch (e) {}
       }
     };
+
+    function reconcileSelectedServices() {
+      if (!appState.services || !appState.services.length) return;
+      const validIds = new Set(appState.services.map(s => s.id));
+      selectedServiceIds = selectedServiceIds.filter(id => validIds.has(id));
+      if (!selectedServiceIds.length) {
+        selectedServiceIds = [appState.services[0].id];
+      }
+    }
 
     async function loadInitialState() {
       if (window.AndroidBridge && window.AndroidBridge.getInitialStateJson) {
@@ -547,23 +573,27 @@
       checkUrlToken();
     }
 
+    async function safeFetchJson(tableQuery, headers) {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/${tableQuery}`, { headers });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        console.error(`Error cargando ${tableQuery}: HTTP ${res.status}`, errText);
+        return null;
+      }
+      return await res.json();
+    }
+
     async function fetchSupabaseState() {
       try {
         const headers = sbHeaders();
-        const [cfgRes, svcRes, apptRes, blkRes, testRes, galRes] = await Promise.all([
-          fetch(`${SUPABASE_URL}/rest/v1/configuracion_sistema?select=*`, { headers }),
-          fetch(`${SUPABASE_URL}/rest/v1/servicios?select=*&order=id.asc`, { headers }),
-          fetch(`${SUPABASE_URL}/rest/v1/citas?select=*&order=fecha_hora_inicio.asc`, { headers }),
-          fetch(`${SUPABASE_URL}/rest/v1/bloqueos_agenda?select=*`, { headers }),
-          fetch(`${SUPABASE_URL}/rest/v1/testimonios?select=*&order=id.desc`, { headers }),
-          fetch(`${SUPABASE_URL}/rest/v1/galeria_cortes?select=*&order=id.desc`, { headers })
+        const [cfg, svcs, appts, blks, tests, gals] = await Promise.all([
+          safeFetchJson("configuracion_sistema?select=*", headers),
+          safeFetchJson("servicios?select=*&order=id.asc", headers),
+          safeFetchJson("citas?select=*&order=fecha_hora_inicio.asc", headers),
+          safeFetchJson("bloqueos_agenda?select=*", headers),
+          safeFetchJson("testimonios?select=*&order=id.desc", headers),
+          safeFetchJson("galeria_cortes?select=*&order=id.desc", headers)
         ]);
-        const cfg = await cfgRes.json();
-        const svcs = await svcRes.json();
-        const appts = await apptRes.json();
-        const blks = await blkRes.json();
-        const tests = await testRes.json();
-        const gals = await galRes.json();
 
         if (Array.isArray(cfg) && cfg[0]) {
           appState.tasaBcvBs = Number(cfg[0].tasa_bcv_bs);
@@ -571,9 +601,10 @@
         }
         if (Array.isArray(svcs) && svcs.length) {
           appState.services = svcs.map(s => ({
-            id: s.id, nombre: s.nombre, descripcion: s.descripcion,
-            precioUsd: Number(s.precio_usd), duracionMinutos: s.duracion_minutos
+            id: s.id, nombre: s.nombre, descripcion: s.descripcion || "",
+            precioUsd: Number(s.precio_usd), duracionMinutos: s.duracion_minutos || 30
           }));
+          reconcileSelectedServices();
         }
         if (Array.isArray(appts)) {
           appState.appointments = appts.map(a => {
@@ -585,7 +616,7 @@
               fecha: st.fecha,
               horaInicio: st.hora,
               horaFin: en.hora,
-              estado: a.estado,
+              estado: a.estado || "PENDIENTE",
               tokenReprogramacion: a.token_reprogramacion || ""
             };
           });
@@ -594,25 +625,32 @@
           appState.blocks = blks.map(b => {
             const st = parseIso(b.fecha_inicio);
             const en = parseIso(b.fecha_fin);
-            return { fecha: st.fecha, horaInicio: st.hora, horaFin: en.hora, motivo: b.motivo };
+            return { fecha: st.fecha, horaInicio: st.hora, horaFin: en.hora, motivo: b.motivo || "" };
           });
         }
         if (Array.isArray(tests) && tests.length) {
           appState.testimonials = tests.map(t => ({
             clienteNombre: t.cliente_nombre || "Cliente Verificado",
-            calificacion: t.calificacion,
-            comentario: t.comentario
+            calificacion: Number(t.calificacion || 5),
+            comentario: t.comentario || ""
           }));
         }
         if (Array.isArray(gals) && gals.length) {
-          appState.gallery = gals.map(g => ({ titulo: g.titulo, categoria: g.categoria }));
+          appState.gallery = gals.map(g => ({
+            titulo: g.titulo || "Corte Studio",
+            categoria: g.categoria || "Degradados",
+            imageUrl: g.image_url || ""
+          }));
         }
         renderAll();
-      } catch (e) {}
+        checkUrlToken();
+      } catch (e) {
+        console.error("Error de sincronización web:", e);
+      }
     }
 
     function toMin(hhmm) {
-      const [h, m] = hhmm.split(':').map(Number);
+      const [h, m] = String(hhmm || "09:00").split(':').map(Number);
       return (h || 0) * 60 + (m || 0);
     }
 
@@ -629,7 +667,7 @@
       );
       if (blocked) return false;
       const busy = appState.appointments.some(a =>
-        a.id !== ignoreId && a.fecha === fecha && a.estado !== 'REPROGRAMAR' &&
+        a.id !== ignoreId && a.fecha === fecha && a.estado !== 'REPROGRAMAR' && a.estado !== 'CANCELADA' &&
         start < toMin(a.horaFin) && end > toMin(a.horaInicio)
       );
       return !busy;
@@ -640,7 +678,7 @@
       for (let d = 0; d < 10 && out.length < 6; d++) {
         const dt = new Date(baseDate + "T12:00:00");
         dt.setDate(dt.getDate() + d);
-        const iso = dt.toISOString().slice(0, 10);
+        const iso = localIsoDate(dt);
         for (const slot of STANDARD_SLOTS) {
           if (isSlotFree(iso, slot, duration, ignoreId)) {
             out.push({ fecha: iso, horaInicio: slot, horaFin: addMin(slot, duration) });
@@ -652,14 +690,14 @@
     }
 
     function renderAll() {
-      document.getElementById('bcv-pill').textContent = `TASA BCV: Bs. ${appState.tasaBcvBs.toFixed(2)}`;
+      document.getElementById('bcv-pill').textContent = `TASA BCV: Bs. ${Number(appState.tasaBcvBs).toFixed(2)}`;
       document.getElementById('cuts-pill').textContent = `${appState.totalCutsHistorical}+ CORTES REALIZADOS`;
       document.getElementById('animated-counter').textContent = `${appState.totalCutsHistorical}+`;
 
       const sg = document.getElementById('services-grid');
       sg.innerHTML = appState.services.map(s => {
         const sel = selectedServiceIds.includes(s.id);
-        const bs = (s.precioUsd * appState.tasaBcvBs).toFixed(2);
+        const bs = (Number(s.precioUsd) * Number(appState.tasaBcvBs)).toFixed(2);
         return `
           <div class="service-card ${sel ? 'selected' : ''}" onclick="toggleService(${s.id})">
             <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -674,15 +712,21 @@
           </div>`;
       }).join('');
 
-      document.getElementById('gallery-grid').innerHTML = appState.gallery.map(g => `
-        <div class="gallery-card">
-          <div class="gallery-art">✂</div>
-          <div class="gallery-meta">
-            <div class="eyebrow" style="margin-bottom:2px;">${g.categoria}</div>
-            <div style="font-weight:700;">${g.titulo}</div>
+      document.getElementById('gallery-grid').innerHTML = appState.gallery.map(g => {
+        const hasRemoteImg = g.imageUrl && (g.imageUrl.startsWith('http') || g.imageUrl.startsWith('data:'));
+        const mediaHtml = hasRemoteImg
+          ? `<img src="${g.imageUrl}" alt="${g.titulo}" style="width:100%;height:150px;object-fit:cover;display:block;" />`
+          : `<div class="gallery-art">✂</div>`;
+        return `
+          <div class="gallery-card">
+            ${mediaHtml}
+            <div class="gallery-meta">
+              <div class="eyebrow" style="margin-bottom:2px;">${g.categoria}</div>
+              <div style="font-weight:700;">${g.titulo}</div>
+            </div>
           </div>
-        </div>
-      `).join('');
+        `;
+      }).join('');
 
       document.getElementById('reviews-grid').innerHTML = appState.testimonials.map(t => `
         <div class="review-card">
@@ -702,7 +746,7 @@
       for (let i = 0; i < 7; i++) {
         const dt = new Date();
         dt.setDate(dt.getDate() + i);
-        days.push(dt.toISOString().slice(0, 10));
+        days.push(localIsoDate(dt));
       }
       document.getElementById('day-chips').innerHTML = days.map(d => `
         <button class="chip ${d === selectedDate ? 'active' : ''}" onclick="selectedDate='${d}';renderAll();">${d}</button>
@@ -711,7 +755,7 @@
       const chosen = appState.services.filter(s => selectedServiceIds.includes(s.id));
       const dur = Math.max(30, chosen.reduce((a, b) => a + b.duracionMinutos, 0));
       const totalUsd = chosen.reduce((a, b) => a + Number(b.precioUsd), 0);
-      const totalBs = totalUsd * appState.tasaBcvBs;
+      const totalBs = totalUsd * Number(appState.tasaBcvBs);
 
       document.getElementById('selected-summary').textContent = chosen.length
         ? `${chosen.map(s => s.nombre).join(' + ')} (${dur} min)`
@@ -750,7 +794,7 @@
       const dur = Math.max(30, chosen.reduce((a, b) => a + b.duracionMinutos, 0));
       const horaFin = addMin(hora, dur);
       const totalUsd = chosen.reduce((a, b) => a + Number(b.precioUsd), 0);
-      const totalBs = totalUsd * appState.tasaBcvBs;
+      const totalBs = totalUsd * Number(appState.tasaBcvBs);
       const resumen = chosen.map(s => s.nombre).join(' + ');
 
       if (!isSlotFree(fecha, hora, dur)) {
@@ -772,19 +816,22 @@
         setTimeout(() => window.refreshFromApp(), 350);
       } else if (hasSupabase()) {
         try {
+          let clienteId = null;
           const clientRes = await fetch(`${SUPABASE_URL}/rest/v1/clientes`, {
             method: "POST",
             headers: sbHeaders(),
             body: JSON.stringify({ nombre: name, telefono: phone, email: email || null, total_cortes: 1 })
           });
-          const clientData = await clientRes.json();
-          const clienteId = Array.isArray(clientData) && clientData[0] ? clientData[0].id : null;
-          await fetch(`${SUPABASE_URL}/rest/v1/citas`, {
+          if (clientRes.ok) {
+            const clientData = await clientRes.json();
+            clienteId = Array.isArray(clientData) && clientData[0] ? clientData[0].id : null;
+          }
+
+          const apptRes = await fetch(`${SUPABASE_URL}/rest/v1/citas`, {
             method: "POST",
             headers: sbHeaders(),
             body: JSON.stringify({
               cliente_id: clienteId,
-              barbero_id: 1,
               cliente_nombre: name,
               cliente_telefono: phone,
               servicio_resumen: resumen,
@@ -796,9 +843,16 @@
               fiado_saldado: false
             })
           });
+          if (!apptRes.ok) {
+            const errTxt = await apptRes.text().catch(() => "");
+            console.error("Error al guardar cita:", apptRes.status, errTxt);
+            alert("No se pudo registrar la cita. Verifica los datos e intenta nuevamente.");
+            return;
+          }
           await fetchSupabaseState();
         } catch (e) {
-          alert("Error al guardar cita en Supabase.");
+          console.error("Error de red al reservar:", e);
+          alert("No se pudo conectar para guardar tu cita. Intenta de nuevo.");
           return;
         }
       } else {
@@ -832,7 +886,7 @@
           }));
           setTimeout(() => window.refreshFromApp(), 350);
         } else if (hasSupabase()) {
-          await fetch(`${SUPABASE_URL}/rest/v1/citas?token_reprogramacion=eq.${encodeURIComponent(activeTokenAppointment.tokenReprogramacion)}`, {
+          const patchRes = await fetch(`${SUPABASE_URL}/rest/v1/citas?token_reprogramacion=eq.${encodeURIComponent(activeTokenAppointment.tokenReprogramacion)}`, {
             method: "PATCH",
             headers: sbHeaders(),
             body: JSON.stringify({
@@ -842,6 +896,11 @@
               token_reprogramacion: null
             })
           });
+          if (!patchRes.ok) {
+            console.error("Error al reprogramar turno:", patchRes.status);
+            alert("No se pudo actualizar el turno. Intenta nuevamente.");
+            return;
+          }
           await fetchSupabaseState();
         }
         closeModal();
@@ -865,7 +924,7 @@
         }));
         setTimeout(() => window.refreshFromApp(), 350);
       } else if (hasSupabase()) {
-        await fetch(`${SUPABASE_URL}/rest/v1/testimonios`, {
+        const revRes = await fetch(`${SUPABASE_URL}/rest/v1/testimonios`, {
           method: "POST",
           headers: sbHeaders(),
           body: JSON.stringify({
@@ -875,6 +934,11 @@
             aprobado: true
           })
         });
+        if (!revRes.ok) {
+          console.error("Error publicando reseña:", revRes.status);
+          alert("No se pudo publicar tu reseña en este momento.");
+          return;
+        }
         await fetchSupabaseState();
       } else {
         appState.testimonials.unshift({ clienteNombre: n, calificacion: reviewStars, comentario: c });
@@ -886,11 +950,13 @@
     }
 
     function checkUrlToken() {
+      if (tokenModalHandled) return;
       const params = new URLSearchParams(window.location.search);
       const token = params.get('token');
       if (!token) return;
       const found = appState.appointments.find(a => a.tokenReprogramacion === token);
       if (!found) return;
+      tokenModalHandled = true;
       activeTokenAppointment = found;
       const dur = Math.max(30, toMin(found.horaFin) - toMin(found.horaInicio));
       const free = nearestFreeSlots(found.fecha, dur, found.id);

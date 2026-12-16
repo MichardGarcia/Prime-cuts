@@ -26,13 +26,11 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -67,7 +65,6 @@ fun AdminDashboardScreen(
     state: PrimeCutsUiState,
     emergencyReport: EmergencyBlockReport?,
     viewModel: PrimeCutsViewModel,
-    onOpenClientWebPortal: () -> Unit,
     onSimulateClientTokenLink: (String) -> Unit
 ) {
     var activeTab by rememberSaveable { mutableStateOf(AdminTab.INICIO) }
@@ -89,54 +86,29 @@ fun AdminDashboardScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.Start,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_launcher_art_1797369769298),
-                            contentDescription = "Yeremy Barber Admin",
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .border(1.dp, LuxuryGold, CircleShape)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "PRIME CUTS • YEREMY",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 1.sp
-                                ),
-                                color = PureWhite
-                            )
-                            Text(
-                                text = "App Control del Barbero",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = LuxuryGold
-                            )
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = onOpenClientWebPortal,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, LuxuryGold.copy(alpha = 0.65f)),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_launcher_art_1797369769298),
+                        contentDescription = "Yeremy Barber Admin",
                         modifier = Modifier
-                            .height(38.dp)
-                            .testTag("open_web_clientes_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Language,
-                            contentDescription = "Web Externa de Clientes",
-                            tint = LuxuryGold,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .border(1.dp, LuxuryGold, CircleShape)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
                         Text(
-                            text = "Web Clientes",
+                            text = "PRIME CUTS • YEREMY",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.sp
+                            ),
+                            color = PureWhite
+                        )
+                        Text(
+                            text = "App Control del Barbero",
                             style = MaterialTheme.typography.labelSmall,
                             color = LuxuryGold
                         )

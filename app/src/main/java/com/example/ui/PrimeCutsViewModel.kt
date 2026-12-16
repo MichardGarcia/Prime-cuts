@@ -55,6 +55,7 @@ data class PrimeCutsUiState(
     val testimonials: List<TestimonialEntity> = emptyList(),
     val gallery: List<GalleryItemEntity> = emptyList(),
     val dailyCash: DailyCashSummary = DailyCashSummary(),
+    val todayIso: String = DateSlotUtils.todayIso(),
     val supabaseStatus: String = "Verificando conexión...",
     val isSupabaseConfigured: Boolean = false
 )
@@ -64,8 +65,9 @@ class PrimeCutsViewModel(application: Application) : AndroidViewModel(applicatio
     private val repository = BarberRepository(dao)
 
     private val _supabaseStatus = MutableStateFlow(
-        if (repository.isSupabaseEnabled) "Conectando a Supabase..." else "Modo Local (Configura SUPABASE_URL y SUPABASE_ANON_KEY en Secrets)"
+        if (repository.isSupabaseEnabled) "Conectado" else "Modo Local"
     )
+    private val _todayIso = MutableStateFlow(DateSlotUtils.todayIso())
 
     private val _conflictPopup = MutableStateFlow(ConflictPopupState())
     val conflictPopup: StateFlow<ConflictPopupState> = _conflictPopup.asStateFlow()
@@ -86,7 +88,8 @@ class PrimeCutsViewModel(application: Application) : AndroidViewModel(applicatio
         repository.blocksFlow,
         repository.testimonialsFlow,
         repository.galleryFlow,
-        _supabaseStatus
+        _supabaseStatus,
+        _todayIso
     ) { values ->
         val config = values[0] as SystemConfigEntity
         @Suppress("UNCHECKED_CAST")
@@ -100,8 +103,8 @@ class PrimeCutsViewModel(application: Application) : AndroidViewModel(applicatio
         @Suppress("UNCHECKED_CAST")
         val gallery = values[5] as List<GalleryItemEntity>
         val syncStatus = values[6] as String
+        val today = values[7] as String
 
-        val today = DateSlotUtils.todayIso()
         val todayPaid = appointments.filter {
             it.fecha == today && it.estado == AppointmentEntity.STATUS_PAGADO
         }
@@ -127,6 +130,7 @@ class PrimeCutsViewModel(application: Application) : AndroidViewModel(applicatio
             testimonials = testimonials,
             gallery = gallery,
             dailyCash = summary,
+            todayIso = today,
             supabaseStatus = syncStatus,
             isSupabaseConfigured = repository.isSupabaseEnabled
         )
@@ -139,11 +143,23 @@ class PrimeCutsViewModel(application: Application) : AndroidViewModel(applicatio
     init {
         viewModelScope.launch {
             repository.ensureSeeded()
-            _supabaseStatus.value = repository.syncWithSupabase()
-            if (repository.isSupabaseEnabled) {
-                while (isActive) {
-                    delay(10_000)
-                    _supabaseStatus.value = repository.syncWithSupabase()
+            _todayIso.value = DateSlotUtils.todayIso()
+            var lastStatus = repository.syncWithSupabase()
+            _supabaseStatus.value = lastStatus
+            while (isActive) {
+                val waitMs = when {
+                    !repository.isSupabaseEnabled -> 30_000L
+                    lastStatus == "Sincronizado" -> 10_000L
+                    else -> 60_000L
+                }
+                delay(waitMs)
+                val currentToday = DateSlotUtils.todayIso()
+                if (_todayIso.value != currentToday) {
+                    _todayIso.value = currentToday
+                }
+                if (repository.isSupabaseEnabled) {
+                    lastStatus = repository.syncWithSupabase()
+                    _supabaseStatus.value = lastStatus
                 }
             }
         }
@@ -171,10 +187,17 @@ class PrimeCutsViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun syncSupabaseNow() {
         viewModelScope.launch {
-            _supabaseStatus.value = "Sincronizando con Supabase..."
+            _supabaseStatus.value = "Actualizando..."
             val status = repository.syncWithSupabase()
             _supabaseStatus.value = status
-            _toastMessage.value = status
+            _toastMessage.value = "Agenda y precios actualizados."
+        }
+    }
+
+    fun refreshQuietly() {
+        if (!repository.isSupabaseEnabled) return
+        viewModelScope.launch {
+            _supabaseStatus.value = repository.syncWithSupabase()
         }
     }
 
@@ -258,6 +281,17 @@ class PrimeCutsViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun rescheduleAppointmentByToken(token: String, slot: TimeSlotOption) {
+        viewModelScope.launch {
+            val target = repository.getAppointmentByToken(token)
+                ?: uiState.value.appointments.firstOrNull { it.tokenReprogramacion == token }
+            if (target != null) {
+                repository.rescheduleWithToken(target, slot)
+                _toastMessage.value = "¡Turno reprogramado con prioridad para ${slot.fechaEtiqueta} ${slot.horaInicio}!"
+            }
+        }
+    }
+
     fun openRescheduleTokenLink(token: String) {
         viewModelScope.launch {
             val appt = repository.getAppointmentByToken(token)
@@ -301,6 +335,20 @@ class PrimeCutsViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.settleFiadoAccount(appointment, paymentMethod)
             _toastMessage.value = "Cuenta de ${appointment.clienteNombre} saldada."
+        }
+    }
+
+    fun cancelAppointment(appointment: AppointmentEntity) {
+        viewModelScope.launch {
+            repository.cancelAppointment(appointment)
+            _toastMessage.value = "Cita de ${appointment.clienteNombre} cancelada. Horario liberado."
+        }
+    }
+
+    fun deleteAppointment(appointment: AppointmentEntity) {
+        viewModelScope.launch {
+            repository.deleteAppointment(appointment)
+            _toastMessage.value = "Cita de ${appointment.clienteNombre} eliminada."
         }
     }
 

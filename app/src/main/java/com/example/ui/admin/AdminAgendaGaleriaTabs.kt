@@ -28,12 +28,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -45,6 +47,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.data.DateSlotUtils
 import com.example.data.EmergencyBlockReport
+import com.example.data.local.AppointmentEntity
 import com.example.ui.PrimeCutsUiState
 import com.example.ui.PrimeCutsViewModel
 import com.example.ui.components.GalleryPhotoRender
@@ -74,9 +78,12 @@ import com.example.ui.theme.CharcoalElevated
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CrimsonAlertSoft
 import com.example.ui.theme.EmeraldPaid
+import com.example.ui.theme.EmeraldPaidSoft
 import com.example.ui.theme.LuxuryGold
 import com.example.ui.theme.NeutralLightGray
 import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.PendingAmber
+import com.example.ui.theme.PendingAmberSoft
 import com.example.ui.theme.PureWhite
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -93,8 +100,10 @@ fun AdminAgendaTab(
     val nowCal = remember { Calendar.getInstance() }
     var currentYear by remember { mutableIntStateOf(nowCal.get(Calendar.YEAR)) }
     var currentMonth by remember { mutableIntStateOf(nowCal.get(Calendar.MONTH)) }
-    var selectedDate by remember { mutableStateOf(DateSlotUtils.todayIso()) }
+    var selectedDate by remember { mutableStateOf(state.todayIso) }
     var showEmergencyModal by remember { mutableStateOf(false) }
+    var cancelTarget by remember { mutableStateOf<AppointmentEntity?>(null) }
+    var deleteTarget by remember { mutableStateOf<AppointmentEntity?>(null) }
 
     val monthCells = remember(currentYear, currentMonth) {
         DateSlotUtils.monthDaysForCalendar(currentYear, currentMonth)
@@ -220,7 +229,9 @@ fun AdminAgendaTab(
                                     Box(modifier = Modifier.weight(1f).aspectRatio(1f))
                                 } else {
                                     val isSelected = cellDate == selectedDate
-                                    val hasAppts = state.appointments.any { it.fecha == cellDate }
+                                    val hasAppts = state.appointments.any {
+                                        it.fecha == cellDate && it.estado != AppointmentEntity.STATUS_CANCELADA
+                                    }
                                     val hasBlock = state.blocks.any { it.fecha == cellDate }
                                     val dayNumber = cellDate.takeLast(2).trimStart('0')
 
@@ -339,6 +350,11 @@ fun AdminAgendaTab(
             }
         } else {
             items(dayAppointments, key = { "agenda_${it.id}" }) { appt ->
+                val isPaid = appt.estado == AppointmentEntity.STATUS_PAGADO
+                val isCancelled = appt.estado == AppointmentEntity.STATUS_CANCELADA
+                val isReprogram = appt.estado == AppointmentEntity.STATUS_REPROGRAMAR
+                val isFiado = appt.estado == AppointmentEntity.STATUS_FIADO
+
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = CharcoalCard,
@@ -354,12 +370,30 @@ fun AdminAgendaTab(
                             Text(
                                 text = "${appt.horaInicio} - ${appt.horaFin}  •  ${appt.clienteNombre}",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = PureWhite
+                                color = PureWhite,
+                                modifier = Modifier.weight(1f)
                             )
+                            Spacer(modifier = Modifier.width(8.dp))
                             StatusPill(
-                                label = appt.estado,
-                                textColor = if (appt.estado == "REPROGRAMAR") CrimsonAlert else LuxuryGold,
-                                backgroundColor = if (appt.estado == "REPROGRAMAR") CrimsonAlertSoft else CharcoalElevated
+                                label = when {
+                                    isCancelled -> "Cancelada"
+                                    isPaid -> "Pagado"
+                                    isFiado -> "Fiado"
+                                    isReprogram -> "Reprogramar"
+                                    else -> "Pendiente"
+                                },
+                                textColor = when {
+                                    isReprogram || isCancelled -> CrimsonAlert
+                                    isPaid -> EmeraldPaid
+                                    isFiado -> PendingAmber
+                                    else -> LuxuryGold
+                                },
+                                backgroundColor = when {
+                                    isReprogram || isCancelled -> CrimsonAlertSoft
+                                    isPaid -> EmeraldPaidSoft
+                                    isFiado -> PendingAmberSoft
+                                    else -> CharcoalElevated
+                                }
                             )
                         }
                         Spacer(modifier = Modifier.height(4.dp))
@@ -390,6 +424,53 @@ fun AdminAgendaTab(
                                 )
                             }
                         }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (!isPaid && !isCancelled) {
+                                OutlinedButton(
+                                    onClick = { cancelTarget = appt },
+                                    border = BorderStroke(1.dp, PendingAmber.copy(alpha = 0.6f)),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("agenda_cancel_appt_btn_${appt.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Cancel,
+                                        contentDescription = null,
+                                        tint = PendingAmber,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Cancelar cita", color = PendingAmber, fontSize = 12.sp)
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+
+                            OutlinedButton(
+                                onClick = { deleteTarget = appt },
+                                border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.6f)),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("agenda_delete_appt_btn_${appt.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription = "Eliminar cita",
+                                    tint = CrimsonAlert,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Eliminar", color = CrimsonAlert, fontSize = 12.sp)
+                            }
+                        }
                     }
                 }
             }
@@ -415,6 +496,74 @@ fun AdminAgendaTab(
                 onSimulateClientTokenLink(token)
             },
             onDismiss = { viewModel.dismissEmergencyReport() }
+        )
+    }
+
+    cancelTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { cancelTarget = null },
+            containerColor = CharcoalCard,
+            title = { Text("Cancelar cita", color = PureWhite) },
+            text = {
+                Text(
+                    "¿Deseas cancelar la cita de ${target.clienteNombre} (${target.horaInicio})? El horario quedará libre para otro cliente.",
+                    color = NeutralLightGray
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.cancelAppointment(target)
+                        cancelTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PendingAmber,
+                        contentColor = ObsidianBlack
+                    ),
+                    modifier = Modifier.testTag("agenda_confirm_cancel_appt_btn")
+                ) {
+                    Text("Cancelar cita", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { cancelTarget = null }) {
+                    Text("Volver", color = PureWhite)
+                }
+            }
+        )
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = CharcoalCard,
+            title = { Text("Eliminar cita", color = CrimsonAlert) },
+            text = {
+                Text(
+                    "¿Eliminar permanentemente la cita de ${target.clienteNombre} (${target.horaInicio})?",
+                    color = NeutralLightGray
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteAppointment(target)
+                        deleteTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CrimsonAlert,
+                        contentColor = PureWhite
+                    ),
+                    modifier = Modifier.testTag("agenda_confirm_delete_appt_btn")
+                ) {
+                    Text("Eliminar", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text("Volver", color = PureWhite)
+                }
+            }
         )
     }
 }

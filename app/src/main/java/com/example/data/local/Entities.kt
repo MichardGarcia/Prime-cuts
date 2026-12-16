@@ -51,6 +51,7 @@ data class AppointmentEntity(
         const val STATUS_PAGADO = "PAGADO"
         const val STATUS_FIADO = "FIADO"
         const val STATUS_REPROGRAMAR = "REPROGRAMAR"
+        const val STATUS_CANCELADA = "CANCELADA"
 
         const val PAY_EFECTIVO_USD = "EFECTIVO_USD"
         const val PAY_PAGO_MOVIL = "PAGO_MOVIL"

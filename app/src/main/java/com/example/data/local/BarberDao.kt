@@ -66,6 +66,9 @@ interface BarberDao {
     @Update
     suspend fun updateAppointment(appointment: AppointmentEntity)
 
+    @Query("DELETE FROM citas WHERE id = :id")
+    suspend fun deleteAppointment(id: Long)
+
     @Query("SELECT * FROM citas WHERE tokenReprogramacion = :token LIMIT 1")
     suspend fun findByToken(token: String): AppointmentEntity?
 
@@ -81,6 +84,9 @@ interface BarberDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBlock(block: AgendaBlockEntity): Long
+
+    @Update
+    suspend fun updateBlock(block: AgendaBlockEntity)
 
     @Query("SELECT * FROM bloqueos_agenda WHERE id = :id LIMIT 1")
     suspend fun getBlockById(id: Long): AgendaBlockEntity?
@@ -113,6 +119,9 @@ interface BarberDao {
     // Gallery
     @Query("SELECT * FROM galeria_cortes ORDER BY createdAtEpoch DESC, id DESC")
     fun observeGallery(): Flow<List<GalleryItemEntity>>
+
+    @Query("SELECT * FROM galeria_cortes ORDER BY createdAtEpoch DESC, id DESC")
+    suspend fun getGalleryOnce(): List<GalleryItemEntity>
 
     @Query("SELECT COUNT(*) FROM galeria_cortes")
     suspend fun countGallery(): Int

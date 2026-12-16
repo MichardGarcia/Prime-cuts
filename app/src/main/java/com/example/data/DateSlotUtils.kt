@@ -104,7 +104,11 @@ object DateSlotUtils {
         val conflict = appointments.any { appt ->
             if (appt.id == ignoreAppointmentId) return@any false
             if (appt.fecha != fecha) return@any false
-            if (appt.estado == AppointmentEntity.STATUS_REPROGRAMAR) return@any false
+            if (appt.estado == AppointmentEntity.STATUS_REPROGRAMAR ||
+                appt.estado == AppointmentEntity.STATUS_CANCELADA
+            ) {
+                return@any false
+            }
             val aStart = toMinutes(appt.horaInicio)
             val aEnd = toMinutes(appt.horaFin)
             reqStart < aEnd && reqEnd > aStart
