@@ -227,13 +227,18 @@ fun ClientWebPreviewScreen(
     }
 
     val exportableHtml = remember(rawHtmlContent) {
+        val resolvedUrl = SupabaseNetworkClient.resolveUrl(BuildConfig.SUPABASE_URL)
+        var out = rawHtmlContent.replace(
+            "const SUPABASE_URL = \"https://kcenqxqclkmpbotseeje.supabase.co\";",
+            "const SUPABASE_URL = \"$resolvedUrl\";"
+        )
         if (SupabaseNetworkClient.isConfigured(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY)) {
-            rawHtmlContent
-                .replace("const SUPABASE_URL = \"\";", "const SUPABASE_URL = \"${BuildConfig.SUPABASE_URL}\";")
-                .replace("const SUPABASE_ANON_KEY = \"\";", "const SUPABASE_ANON_KEY = \"${BuildConfig.SUPABASE_ANON_KEY}\";")
-        } else {
-            rawHtmlContent
+            out = out.replace(
+                "const SUPABASE_ANON_KEY = \"\";",
+                "const SUPABASE_ANON_KEY = \"${BuildConfig.SUPABASE_ANON_KEY}\";"
+            )
         }
+        out
     }
 
     val targetUrl = remember(tokenParam) {
@@ -299,7 +304,7 @@ fun ClientWebPreviewScreen(
                     OutlinedButton(
                         onClick = {
                             clipboard.setText(AnnotatedString(exportableHtml))
-                            viewModel.showToast("HTML web copiado (incluye configuración Supabase).")
+                            viewModel.showToast("HTML de la web pública copiado.")
                         },
                         border = BorderStroke(1.dp, LuxuryGold.copy(alpha = 0.6f)),
                         shape = RoundedCornerShape(10.dp),
@@ -350,13 +355,6 @@ fun ClientWebPreviewScreen(
                         Text("Compartir Link", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
-
-                Spacer(modifier = Modifier.padding(top = 4.dp))
-                Text(
-                    text = state.supabaseStatus,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp),
-                    color = NeutralLightGray
-                )
             }
         }
 

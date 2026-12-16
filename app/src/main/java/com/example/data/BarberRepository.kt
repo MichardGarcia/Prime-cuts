@@ -51,7 +51,10 @@ class BarberRepository(private val dao: BarberDao) {
 
     private val supabaseApi: SupabasePostgrestApi? by lazy {
         if (supabaseConfigured) {
-            SupabaseNetworkClient.createApi(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY)
+            SupabaseNetworkClient.createApi(
+                SupabaseNetworkClient.resolveUrl(BuildConfig.SUPABASE_URL),
+                BuildConfig.SUPABASE_ANON_KEY
+            )
         } else {
             null
         }

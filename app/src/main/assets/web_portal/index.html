@@ -366,7 +366,6 @@
       <div class="pill-row">
         <span class="pill" id="bcv-pill">TASA BCV: Bs. 46.50</span>
         <span class="pill green" id="cuts-pill">1842+ CORTES REALIZADOS</span>
-        <span class="pill" id="sync-pill">Sincronizando...</span>
       </div>
       <h1>Estilo, precisión y elegancia en cada corte</h1>
       <p>Atendido por Yeremy Barber — Barbería y estética masculina</p>
@@ -465,7 +464,7 @@
   </div>
 
   <script>
-    const SUPABASE_URL = "";
+    const SUPABASE_URL = "https://kcenqxqclkmpbotseeje.supabase.co";
     const SUPABASE_ANON_KEY = "";
 
     const STANDARD_SLOTS = [
@@ -533,7 +532,6 @@
           if (appState.services.length > 0 && !selectedServiceIds.length) {
             selectedServiceIds = [appState.services[0].id];
           }
-          document.getElementById('sync-pill').textContent = "Conectado en vivo con App Barbero";
           renderAll();
         } catch (e) {}
       }
@@ -544,8 +542,6 @@
         window.refreshFromApp();
       } else if (hasSupabase()) {
         await fetchSupabaseState();
-      } else {
-        document.getElementById('sync-pill').textContent = "Modo Demo (Configura Supabase)";
       }
       renderAll();
       checkUrlToken();
@@ -611,11 +607,8 @@
         if (Array.isArray(gals) && gals.length) {
           appState.gallery = gals.map(g => ({ titulo: g.titulo, categoria: g.categoria }));
         }
-        document.getElementById('sync-pill').textContent = "Supabase En Vivo";
         renderAll();
-      } catch (e) {
-        document.getElementById('sync-pill').textContent = "Error de red Supabase";
-      }
+      } catch (e) {}
     }
 
     function toMin(hhmm) {

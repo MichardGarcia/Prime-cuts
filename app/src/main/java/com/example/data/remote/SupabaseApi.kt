@@ -172,9 +172,20 @@ interface SupabasePostgrestApi {
 }
 
 object SupabaseNetworkClient {
+    const val DEFAULT_SUPABASE_URL = "https://kcenqxqclkmpbotseeje.supabase.co"
+
+    fun resolveUrl(url: String): String {
+        val trimmed = url.trim()
+        return if (trimmed.startsWith("https://") && !trimmed.contains("tu-proyecto", ignoreCase = true)) {
+            trimmed
+        } else {
+            DEFAULT_SUPABASE_URL
+        }
+    }
+
     fun isConfigured(url: String, anonKey: String): Boolean {
-        return url.startsWith("https://") &&
-            !url.contains("tu-proyecto", ignoreCase = true) &&
+        val effectiveUrl = resolveUrl(url)
+        return effectiveUrl.startsWith("https://") &&
             anonKey.isNotBlank() &&
             !anonKey.startsWith("YOUR_", ignoreCase = true)
     }

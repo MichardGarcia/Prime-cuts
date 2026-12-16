@@ -14,18 +14,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -42,17 +37,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.data.local.ServiceEntity
-import com.example.data.remote.SupabaseSchema
 import com.example.ui.PrimeCutsUiState
 import com.example.ui.PrimeCutsViewModel
 import com.example.ui.components.SectionHeading
@@ -79,7 +70,6 @@ fun AdminServiciosTab(
     }
     var editingService by remember { mutableStateOf<ServiceEntity?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
-    var showSqlModal by remember { mutableStateOf(false) }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -143,74 +133,6 @@ fun AdminServiciosTab(
                                 .testTag("update_bcv_button")
                         ) {
                             Text("Aplicar", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Supabase Integration & PostgreSQL Schema Card
-        item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = CharcoalElevated,
-                border = BorderStroke(1.dp, CharcoalBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.Storage,
-                                contentDescription = null,
-                                tint = EmeraldPaid
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Supabase PostgreSQL",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = PureWhite
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = state.supabaseStatus,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (state.isSupabaseConfigured) EmeraldPaid else LuxuryGold
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { viewModel.syncSupabaseNow() },
-                            border = BorderStroke(1.dp, LuxuryGold.copy(alpha = 0.6f)),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CloudSync,
-                                contentDescription = null,
-                                tint = LuxuryGold,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Sincronizar", color = PureWhite, fontSize = 12.sp)
-                        }
-                        Button(
-                            onClick = { showSqlModal = true },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = CharcoalCard,
-                                contentColor = LuxuryGold
-                            ),
-                            border = BorderStroke(1.dp, CharcoalBorder),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Ver SQL (7 Tablas)", fontSize = 12.sp)
                         }
                     }
                 }
@@ -320,10 +242,6 @@ fun AdminServiciosTab(
             },
             onDismiss = { editingService = null }
         )
-    }
-
-    if (showSqlModal) {
-        SupabaseSqlSchemaDialog(onDismiss = { showSqlModal = false })
     }
 }
 
@@ -435,86 +353,6 @@ private fun ServiceEditorDialog(
                         modifier = Modifier.weight(1f)
                     ) {
                         Text("Guardar", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SupabaseSqlSchemaDialog(onDismiss: () -> Unit) {
-    val clipboard = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = CharcoalCard,
-            border = BorderStroke(1.dp, EmeraldPaid.copy(alpha = 0.6f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Text(
-                    text = "Esquema SQL PostgreSQL (Supabase)",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = PureWhite
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Ejecuta este script en el SQL Editor de tu proyecto Supabase y añade SUPABASE_URL y SUPABASE_ANON_KEY en Secrets.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = NeutralLightGray
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = ObsidianBlack,
-                    border = BorderStroke(1.dp, CharcoalBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(260.dp)
-                ) {
-                    Text(
-                        text = SupabaseSchema.POSTGRESQL_DDL,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp
-                        ),
-                        color = EmeraldPaid,
-                        modifier = Modifier
-                            .verticalScroll(rememberScrollState())
-                            .padding(12.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        border = BorderStroke(1.dp, CharcoalBorder),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Cerrar", color = PureWhite)
-                    }
-                    Button(
-                        onClick = {
-                            clipboard.setText(AnnotatedString(SupabaseSchema.POSTGRESQL_DDL))
-                            copied = true
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = LuxuryGold,
-                            contentColor = ObsidianBlack
-                        ),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.ContentCopy,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (copied) "¡Copiado!" else "Copiar SQL", fontWeight = FontWeight.Bold)
                     }
                 }
             }
