@@ -8,6 +8,7 @@ import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Headers
 import retrofit2.http.PATCH
@@ -18,7 +19,8 @@ import retrofit2.http.Query
 data class SupabaseConfigDto(
     val id: Int = 1,
     @Json(name = "tasa_bcv_bs") val tasaBcvBs: Double,
-    @Json(name = "nombre_barberia") val nombreBarberia: String
+    @Json(name = "nombre_barberia") val nombreBarberia: String,
+    @Json(name = "total_cortes_historicos") val totalCortesHistoricos: Int? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -44,13 +46,17 @@ data class SupabaseClientDto(
 data class SupabaseAppointmentDto(
     val id: Long? = null,
     @Json(name = "cliente_id") val clienteId: Long? = null,
-    @Json(name = "barbero_id") val barberoId: Long = 1,
+    @Json(name = "barbero_id") val barberoId: Long? = 1,
+    @Json(name = "cliente_nombre") val clienteNombre: String? = null,
+    @Json(name = "cliente_telefono") val clienteTelefono: String? = null,
+    @Json(name = "servicio_resumen") val servicioResumen: String? = null,
     @Json(name = "fecha_hora_inicio") val fechaHoraInicio: String,
     @Json(name = "fecha_hora_fin") val fechaHoraFin: String,
     @Json(name = "monto_usd") val montoUsd: Double,
     @Json(name = "monto_bs") val montoBs: Double,
     @Json(name = "metodo_pago") val metodoPago: String? = null,
     val estado: String,
+    @Json(name = "fiado_saldado") val fiadoSaldado: Boolean? = null,
     @Json(name = "token_reprogramacion") val tokenReprogramacion: String? = null
 )
 
@@ -66,12 +72,22 @@ data class SupabaseBlockDto(
 data class SupabaseTestimonialDto(
     val id: Long? = null,
     @Json(name = "cliente_id") val clienteId: Long? = null,
+    @Json(name = "cliente_nombre") val clienteNombre: String? = null,
     val calificacion: Int,
     val comentario: String,
     val aprobado: Boolean = true
 )
 
+@JsonClass(generateAdapter = true)
+data class SupabaseGalleryDto(
+    val id: Long? = null,
+    val titulo: String,
+    val categoria: String,
+    @Json(name = "image_url") val imageUrl: String? = null
+)
+
 interface SupabasePostgrestApi {
+    // Config
     @GET("rest/v1/configuracion_sistema?select=*")
     suspend fun getConfig(): Response<List<SupabaseConfigDto>>
 
@@ -79,6 +95,7 @@ interface SupabasePostgrestApi {
     @POST("rest/v1/configuracion_sistema")
     suspend fun upsertConfig(@Body body: SupabaseConfigDto): Response<List<SupabaseConfigDto>>
 
+    // Services
     @GET("rest/v1/servicios?select=*&order=id.asc")
     suspend fun getServices(): Response<List<SupabaseServiceDto>>
 
@@ -87,12 +104,34 @@ interface SupabasePostgrestApi {
     suspend fun insertService(@Body body: SupabaseServiceDto): Response<List<SupabaseServiceDto>>
 
     @Headers("Prefer: return=representation")
+    @PATCH("rest/v1/servicios")
+    suspend fun updateServiceById(
+        @Query("id") idFilter: String,
+        @Body body: SupabaseServiceDto
+    ): Response<List<SupabaseServiceDto>>
+
+    @DELETE("rest/v1/servicios")
+    suspend fun deleteServiceById(@Query("id") idFilter: String): Response<Unit>
+
+    // Clients
+    @Headers("Prefer: return=representation")
     @POST("rest/v1/clientes")
     suspend fun insertClient(@Body body: SupabaseClientDto): Response<List<SupabaseClientDto>>
+
+    // Appointments
+    @GET("rest/v1/citas?select=*&order=fecha_hora_inicio.asc")
+    suspend fun getAppointments(): Response<List<SupabaseAppointmentDto>>
 
     @Headers("Prefer: return=representation")
     @POST("rest/v1/citas")
     suspend fun insertAppointment(@Body body: SupabaseAppointmentDto): Response<List<SupabaseAppointmentDto>>
+
+    @Headers("Prefer: return=representation")
+    @PATCH("rest/v1/citas")
+    suspend fun patchAppointmentById(
+        @Query("id") idFilter: String,
+        @Body body: Map<String, @JvmSuppressWildcards Any?>
+    ): Response<List<SupabaseAppointmentDto>>
 
     @Headers("Prefer: return=representation")
     @PATCH("rest/v1/citas")
@@ -101,16 +140,35 @@ interface SupabasePostgrestApi {
         @Body body: Map<String, @JvmSuppressWildcards Any?>
     ): Response<List<SupabaseAppointmentDto>>
 
+    // Blocks
+    @GET("rest/v1/bloqueos_agenda?select=*&order=fecha_inicio.asc")
+    suspend fun getBlocks(): Response<List<SupabaseBlockDto>>
+
     @Headers("Prefer: return=representation")
     @POST("rest/v1/bloqueos_agenda")
     suspend fun insertBlock(@Body body: SupabaseBlockDto): Response<List<SupabaseBlockDto>>
 
-    @GET("rest/v1/testimonios?select=*")
+    @DELETE("rest/v1/bloqueos_agenda")
+    suspend fun deleteBlockById(@Query("id") idFilter: String): Response<Unit>
+
+    // Testimonials
+    @GET("rest/v1/testimonios?select=*&order=id.desc")
     suspend fun getTestimonials(): Response<List<SupabaseTestimonialDto>>
 
     @Headers("Prefer: return=representation")
     @POST("rest/v1/testimonios")
     suspend fun insertTestimonial(@Body body: SupabaseTestimonialDto): Response<List<SupabaseTestimonialDto>>
+
+    // Gallery
+    @GET("rest/v1/galeria_cortes?select=*&order=id.desc")
+    suspend fun getGallery(): Response<List<SupabaseGalleryDto>>
+
+    @Headers("Prefer: return=representation")
+    @POST("rest/v1/galeria_cortes")
+    suspend fun insertGalleryItem(@Body body: SupabaseGalleryDto): Response<List<SupabaseGalleryDto>>
+
+    @DELETE("rest/v1/galeria_cortes")
+    suspend fun deleteGalleryById(@Query("id") idFilter: String): Response<Unit>
 }
 
 object SupabaseNetworkClient {

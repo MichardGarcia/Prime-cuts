@@ -16,6 +16,7 @@ data class SystemConfigEntity(
 @Entity(tableName = "servicios")
 data class ServiceEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val remoteId: Long? = null,
     val nombre: String,
     val descripcion: String,
     val precioUsd: Double,
@@ -29,6 +30,7 @@ data class ServiceEntity(
 @Entity(tableName = "citas")
 data class AppointmentEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val remoteId: Long? = null,
     val clienteNombre: String,
     val clienteTelefono: String,
     val clienteEmail: String = "",
@@ -60,6 +62,7 @@ data class AppointmentEntity(
 @Entity(tableName = "bloqueos_agenda")
 data class AgendaBlockEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val remoteId: Long? = null,
     val fecha: String, // yyyy-MM-dd
     val horaInicio: String, // HH:mm
     val horaFin: String, // HH:mm
@@ -70,6 +73,7 @@ data class AgendaBlockEntity(
 @Entity(tableName = "testimonios")
 data class TestimonialEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val remoteId: Long? = null,
     val clienteNombre: String,
     val calificacion: Int,
     val comentario: String,
@@ -80,6 +84,7 @@ data class TestimonialEntity(
 @Entity(tableName = "galeria_cortes")
 data class GalleryItemEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val remoteId: Long? = null,
     val titulo: String,
     val categoria: String,
     val drawableKey: String? = null,

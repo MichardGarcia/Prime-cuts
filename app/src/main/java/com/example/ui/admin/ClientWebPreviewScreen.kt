@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,7 +34,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -46,7 +50,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.BuildConfig
 import com.example.data.TimeSlotOption
+import com.example.data.remote.SupabaseNetworkClient
 import com.example.ui.PrimeCutsUiState
 import com.example.ui.PrimeCutsViewModel
 import com.example.ui.theme.CharcoalBackground
@@ -209,13 +215,25 @@ fun ClientWebPreviewScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val currentState by rememberUpdatedState(state)
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     BackHandler(onBack = onBack)
 
-    val htmlContent = remember {
+    val rawHtmlContent = remember {
         runCatching {
             context.assets.open("web_portal/index.html").bufferedReader().use { it.readText() }
         }.getOrDefault("")
+    }
+
+    val exportableHtml = remember(rawHtmlContent) {
+        if (SupabaseNetworkClient.isConfigured(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY)) {
+            rawHtmlContent
+                .replace("const SUPABASE_URL = \"\";", "const SUPABASE_URL = \"${BuildConfig.SUPABASE_URL}\";")
+                .replace("const SUPABASE_ANON_KEY = \"\";", "const SUPABASE_ANON_KEY = \"${BuildConfig.SUPABASE_ANON_KEY}\";")
+        } else {
+            rawHtmlContent
+        }
     }
 
     val targetUrl = remember(tokenParam) {
@@ -224,6 +242,10 @@ fun ClientWebPreviewScreen(
         } else {
             "file:///android_asset/web_portal/index.html"
         }
+    }
+
+    LaunchedEffect(state) {
+        webViewRef?.evaluateJavascript("window.refreshFromApp && window.refreshFromApp()", null)
     }
 
     Column(
@@ -268,7 +290,7 @@ fun ClientWebPreviewScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.padding(top = 4.dp))
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -276,8 +298,8 @@ fun ClientWebPreviewScreen(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            clipboard.setText(AnnotatedString(htmlContent))
-                            viewModel.showToast("HTML de la web pública copiado. Súbelo a Vercel/Netlify.")
+                            clipboard.setText(AnnotatedString(exportableHtml))
+                            viewModel.showToast("HTML web copiado (incluye configuración Supabase).")
                         },
                         border = BorderStroke(1.dp, LuxuryGold.copy(alpha = 0.6f)),
                         shape = RoundedCornerShape(10.dp),
@@ -329,9 +351,9 @@ fun ClientWebPreviewScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.padding(top = 4.dp))
                 Text(
-                    text = "Vista previa sincronizada (publica index.html en Vercel/Netlify con tu Supabase):",
+                    text = state.supabaseStatus,
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp),
                     color = NeutralLightGray
                 )
@@ -347,13 +369,15 @@ fun ClientWebPreviewScreen(
                     webViewClient = WebViewClient()
                     webChromeClient = WebChromeClient()
                     addJavascriptInterface(
-                        WebPortalJsBridge(stateProvider = { state }, viewModel = viewModel),
+                        WebPortalJsBridge(stateProvider = { currentState }, viewModel = viewModel),
                         "AndroidBridge"
                     )
                     loadUrl(targetUrl)
+                    webViewRef = this
                 }
             },
             update = { webView ->
+                webViewRef = webView
                 if (webView.url != targetUrl) {
                     webView.loadUrl(targetUrl)
                 }

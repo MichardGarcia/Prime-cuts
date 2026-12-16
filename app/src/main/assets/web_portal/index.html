@@ -32,7 +32,6 @@
     }
     h1, h2, h3, .display { font-family: 'Montserrat', sans-serif; }
 
-    /* Splash Intro (1.8s smooth fade & blur reveal) */
     #splash-screen {
       position: fixed;
       inset: 0;
@@ -70,7 +69,6 @@
       to { box-shadow: 0 0 48px rgba(245,158,11,0.55); transform: scale(1.02); }
     }
 
-    /* Glass Header */
     header {
       position: sticky;
       top: 0;
@@ -144,7 +142,6 @@
       gap: 8px;
     }
 
-    /* Sections */
     .container { max-width: 1120px; margin: 0 auto; padding: 48px 18px; }
     .eyebrow {
       color: var(--gold);
@@ -157,7 +154,6 @@
     .section-title { font-size: clamp(24px, 4vw, 34px); font-weight: 800; margin-bottom: 6px; }
     .section-sub { color: var(--gray); font-size: 14px; margin-bottom: 24px; }
 
-    /* Hero */
     .hero {
       position: relative;
       min-height: 440px;
@@ -185,7 +181,6 @@
     .hero p { color: var(--gray); font-size: 16px; margin-bottom: 22px; }
     .hero-actions { display: flex; gap: 12px; flex-wrap: wrap; }
 
-    /* 3D Service Cards */
     .services-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
@@ -221,7 +216,6 @@
     .usd { color: var(--gold); font-family: 'Montserrat', sans-serif; font-weight: 800; font-size: 20px; }
     .bs { color: var(--white); font-size: 13px; font-weight: 600; }
 
-    /* Counter + Gallery */
     .counter-box {
       background: var(--card);
       border: 1px solid rgba(212,175,55,0.4);
@@ -259,7 +253,6 @@
     }
     .gallery-meta { padding: 12px 14px; }
 
-    /* Booking Card */
     .booking-box {
       background: var(--card);
       border: 1px solid rgba(212,175,55,0.45);
@@ -294,12 +287,10 @@
     }
     input:focus, textarea:focus { border-color: var(--gold); }
 
-    /* Testimonials */
     .reviews-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 20px; }
     .review-card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 16px; }
     .stars { color: var(--gold); letter-spacing: 2px; font-size: 15px; }
 
-    /* Pop-up Modal */
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(0,0,0,0.78);
       backdrop-filter: blur(6px);
@@ -342,7 +333,6 @@
   </style>
 </head>
 <body>
-  <!-- Splash Screen 1.8s -->
   <div id="splash-screen">
     <div class="splash-crest">
       <span class="display" style="color:#D4AF37;font-size:26px;font-weight:800;">PC</span>
@@ -376,6 +366,7 @@
       <div class="pill-row">
         <span class="pill" id="bcv-pill">TASA BCV: Bs. 46.50</span>
         <span class="pill green" id="cuts-pill">1842+ CORTES REALIZADOS</span>
+        <span class="pill" id="sync-pill">Sincronizando...</span>
       </div>
       <h1>Estilo, precisión y elegancia en cada corte</h1>
       <p>Atendido por Yeremy Barber — Barbería y estética masculina</p>
@@ -461,7 +452,6 @@
     <div>Atendido por Yeremy Barber • WhatsApp: 0412 105 9594 • Lunes a Sábado 9:00 AM - 8:00 PM</div>
   </footer>
 
-  <!-- Conflict / Priority Reschedule Pop-up -->
   <div class="modal-backdrop" id="conflict-modal">
     <div class="modal-card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
@@ -475,7 +465,6 @@
   </div>
 
   <script>
-    // Configura estas credenciales al publicar la web independiente (Vercel/Netlify)
     const SUPABASE_URL = "";
     const SUPABASE_ANON_KEY = "";
 
@@ -515,17 +504,48 @@
     let reviewStars = 5;
     let activeTokenAppointment = null;
 
-    function loadInitialState() {
+    function hasSupabase() {
+      return SUPABASE_URL && SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("tu-proyecto")
+        && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.startsWith("YOUR_");
+    }
+
+    function sbHeaders() {
+      return {
+        "apikey": SUPABASE_ANON_KEY,
+        "Authorization": `Bearer ${SUPABASE_ANON_KEY}`,
+        "Content-Type": "application/json",
+        "Prefer": "return=representation"
+      };
+    }
+
+    function parseIso(iso) {
+      if (!iso) return { fecha: selectedDate, hora: "09:00" };
+      return {
+        fecha: iso.slice(0, 10),
+        hora: iso.length >= 16 ? iso.slice(11, 16) : "09:00"
+      };
+    }
+
+    window.refreshFromApp = function () {
       if (window.AndroidBridge && window.AndroidBridge.getInitialStateJson) {
         try {
-          const parsed = JSON.parse(window.AndroidBridge.getInitialStateJson());
-          appState = parsed;
+          appState = JSON.parse(window.AndroidBridge.getInitialStateJson());
           if (appState.services.length > 0 && !selectedServiceIds.length) {
             selectedServiceIds = [appState.services[0].id];
           }
+          document.getElementById('sync-pill').textContent = "Conectado en vivo con App Barbero";
+          renderAll();
         } catch (e) {}
-      } else if (SUPABASE_URL && SUPABASE_ANON_KEY) {
-        fetchSupabaseState();
+      }
+    };
+
+    async function loadInitialState() {
+      if (window.AndroidBridge && window.AndroidBridge.getInitialStateJson) {
+        window.refreshFromApp();
+      } else if (hasSupabase()) {
+        await fetchSupabaseState();
+      } else {
+        document.getElementById('sync-pill').textContent = "Modo Demo (Configura Supabase)";
       }
       renderAll();
       checkUrlToken();
@@ -533,29 +553,69 @@
 
     async function fetchSupabaseState() {
       try {
-        const headers = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` };
-        const [cfgRes, svcRes, testRes] = await Promise.all([
+        const headers = sbHeaders();
+        const [cfgRes, svcRes, apptRes, blkRes, testRes, galRes] = await Promise.all([
           fetch(`${SUPABASE_URL}/rest/v1/configuracion_sistema?select=*`, { headers }),
           fetch(`${SUPABASE_URL}/rest/v1/servicios?select=*&order=id.asc`, { headers }),
-          fetch(`${SUPABASE_URL}/rest/v1/testimonios?select=*`, { headers })
+          fetch(`${SUPABASE_URL}/rest/v1/citas?select=*&order=fecha_hora_inicio.asc`, { headers }),
+          fetch(`${SUPABASE_URL}/rest/v1/bloqueos_agenda?select=*`, { headers }),
+          fetch(`${SUPABASE_URL}/rest/v1/testimonios?select=*&order=id.desc`, { headers }),
+          fetch(`${SUPABASE_URL}/rest/v1/galeria_cortes?select=*&order=id.desc`, { headers })
         ]);
         const cfg = await cfgRes.json();
         const svcs = await svcRes.json();
+        const appts = await apptRes.json();
+        const blks = await blkRes.json();
         const tests = await testRes.json();
-        if (cfg && cfg[0]) appState.tasaBcvBs = Number(cfg[0].tasa_bcv_bs);
+        const gals = await galRes.json();
+
+        if (Array.isArray(cfg) && cfg[0]) {
+          appState.tasaBcvBs = Number(cfg[0].tasa_bcv_bs);
+          if (cfg[0].total_cortes_historicos) appState.totalCutsHistorical = Number(cfg[0].total_cortes_historicos);
+        }
         if (Array.isArray(svcs) && svcs.length) {
           appState.services = svcs.map(s => ({
             id: s.id, nombre: s.nombre, descripcion: s.descripcion,
             precioUsd: Number(s.precio_usd), duracionMinutos: s.duracion_minutos
           }));
         }
+        if (Array.isArray(appts)) {
+          appState.appointments = appts.map(a => {
+            const st = parseIso(a.fecha_hora_inicio);
+            const en = parseIso(a.fecha_hora_fin);
+            return {
+              id: a.id,
+              clienteNombre: a.cliente_nombre || "Cliente",
+              fecha: st.fecha,
+              horaInicio: st.hora,
+              horaFin: en.hora,
+              estado: a.estado,
+              tokenReprogramacion: a.token_reprogramacion || ""
+            };
+          });
+        }
+        if (Array.isArray(blks)) {
+          appState.blocks = blks.map(b => {
+            const st = parseIso(b.fecha_inicio);
+            const en = parseIso(b.fecha_fin);
+            return { fecha: st.fecha, horaInicio: st.hora, horaFin: en.hora, motivo: b.motivo };
+          });
+        }
         if (Array.isArray(tests) && tests.length) {
           appState.testimonials = tests.map(t => ({
-            clienteNombre: "Cliente Verificado", calificacion: t.calificacion, comentario: t.comentario
+            clienteNombre: t.cliente_nombre || "Cliente Verificado",
+            calificacion: t.calificacion,
+            comentario: t.comentario
           }));
         }
+        if (Array.isArray(gals) && gals.length) {
+          appState.gallery = gals.map(g => ({ titulo: g.titulo, categoria: g.categoria }));
+        }
+        document.getElementById('sync-pill').textContent = "Supabase En Vivo";
         renderAll();
-      } catch (e) {}
+      } catch (e) {
+        document.getElementById('sync-pill').textContent = "Error de red Supabase";
+      }
     }
 
     function toMin(hhmm) {
@@ -603,7 +663,6 @@
       document.getElementById('cuts-pill').textContent = `${appState.totalCutsHistorical}+ CORTES REALIZADOS`;
       document.getElementById('animated-counter').textContent = `${appState.totalCutsHistorical}+`;
 
-      // Services
       const sg = document.getElementById('services-grid');
       sg.innerHTML = appState.services.map(s => {
         const sel = selectedServiceIds.includes(s.id);
@@ -622,7 +681,6 @@
           </div>`;
       }).join('');
 
-      // Gallery
       document.getElementById('gallery-grid').innerHTML = appState.gallery.map(g => `
         <div class="gallery-card">
           <div class="gallery-art">✂</div>
@@ -633,7 +691,6 @@
         </div>
       `).join('');
 
-      // Reviews
       document.getElementById('reviews-grid').innerHTML = appState.testimonials.map(t => `
         <div class="review-card">
           <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
@@ -644,12 +701,10 @@
         </div>
       `).join('');
 
-      // Star picker
       document.getElementById('star-picker').innerHTML = [1,2,3,4,5].map(n => `
         <button class="chip ${n <= reviewStars ? 'active' : ''}" onclick="reviewStars=${n};renderAll();">${n} ★</button>
       `).join('');
 
-      // Days
       const days = [];
       for (let i = 0; i < 7; i++) {
         const dt = new Date();
@@ -660,7 +715,6 @@
         <button class="chip ${d === selectedDate ? 'active' : ''}" onclick="selectedDate='${d}';renderAll();">${d}</button>
       `).join('');
 
-      // Slots & totals
       const chosen = appState.services.filter(s => selectedServiceIds.includes(s.id));
       const dur = Math.max(30, chosen.reduce((a, b) => a + b.duracionMinutos, 0));
       const totalUsd = chosen.reduce((a, b) => a + Number(b.precioUsd), 0);
@@ -688,7 +742,7 @@
       renderAll();
     }
 
-    function attemptBooking(overrideDate = null, overrideTime = null) {
+    async function attemptBooking(overrideDate = null, overrideTime = null) {
       const name = document.getElementById('book-name').value.trim();
       const phone = document.getElementById('book-phone').value.trim();
       const email = document.getElementById('book-email').value.trim();
@@ -701,6 +755,10 @@
       const fecha = overrideDate || selectedDate;
       const hora = overrideTime || selectedTime;
       const dur = Math.max(30, chosen.reduce((a, b) => a + b.duracionMinutos, 0));
+      const horaFin = addMin(hora, dur);
+      const totalUsd = chosen.reduce((a, b) => a + Number(b.precioUsd), 0);
+      const totalBs = totalUsd * appState.tasaBcvBs;
+      const resumen = chosen.map(s => s.nombre).join(' + ');
 
       if (!isSlotFree(fecha, hora, dur)) {
         const alts = nearestFreeSlots(fecha, dur);
@@ -713,21 +771,46 @@
         return;
       }
 
-      const payload = {
-        clienteNombre: name,
-        clienteTelefono: phone,
-        clienteEmail: email,
-        servicioIds: chosen.map(s => s.id),
-        fecha,
-        horaInicio: hora
-      };
-
       if (window.AndroidBridge && window.AndroidBridge.bookAppointmentJson) {
-        window.AndroidBridge.bookAppointmentJson(JSON.stringify(payload));
-        loadInitialState();
+        window.AndroidBridge.bookAppointmentJson(JSON.stringify({
+          clienteNombre: name, clienteTelefono: phone, clienteEmail: email,
+          servicioIds: chosen.map(s => s.id), fecha, horaInicio: hora
+        }));
+        setTimeout(() => window.refreshFromApp(), 350);
+      } else if (hasSupabase()) {
+        try {
+          const clientRes = await fetch(`${SUPABASE_URL}/rest/v1/clientes`, {
+            method: "POST",
+            headers: sbHeaders(),
+            body: JSON.stringify({ nombre: name, telefono: phone, email: email || null, total_cortes: 1 })
+          });
+          const clientData = await clientRes.json();
+          const clienteId = Array.isArray(clientData) && clientData[0] ? clientData[0].id : null;
+          await fetch(`${SUPABASE_URL}/rest/v1/citas`, {
+            method: "POST",
+            headers: sbHeaders(),
+            body: JSON.stringify({
+              cliente_id: clienteId,
+              barbero_id: 1,
+              cliente_nombre: name,
+              cliente_telefono: phone,
+              servicio_resumen: resumen,
+              fecha_hora_inicio: `${fecha}T${hora}:00Z`,
+              fecha_hora_fin: `${fecha}T${horaFin}:00Z`,
+              monto_usd: totalUsd,
+              monto_bs: totalBs,
+              estado: "PENDIENTE",
+              fiado_saldado: false
+            })
+          });
+          await fetchSupabaseState();
+        } catch (e) {
+          alert("Error al guardar cita en Supabase.");
+          return;
+        }
       } else {
         appState.appointments.push({
-          id: Date.now(), fecha, horaInicio: hora, horaFin: addMin(hora, dur), estado: "PENDIENTE"
+          id: Date.now(), clienteNombre: name, fecha, horaInicio: hora, horaFin, estado: "PENDIENTE"
         });
         renderAll();
       }
@@ -747,19 +830,31 @@
       document.getElementById('conflict-modal').classList.add('open');
     }
 
-    function selectAlternativeSlot(fecha, horaInicio, horaFin, isTokenMode) {
+    async function selectAlternativeSlot(fecha, horaInicio, horaFin, isTokenMode) {
       if (isTokenMode && activeTokenAppointment) {
         if (window.AndroidBridge && window.AndroidBridge.rescheduleWithTokenJson) {
           window.AndroidBridge.rescheduleWithTokenJson(JSON.stringify({
             token: activeTokenAppointment.tokenReprogramacion,
             fecha, horaInicio, horaFin
           }));
+          setTimeout(() => window.refreshFromApp(), 350);
+        } else if (hasSupabase()) {
+          await fetch(`${SUPABASE_URL}/rest/v1/citas?token_reprogramacion=eq.${encodeURIComponent(activeTokenAppointment.tokenReprogramacion)}`, {
+            method: "PATCH",
+            headers: sbHeaders(),
+            body: JSON.stringify({
+              fecha_hora_inicio: `${fecha}T${horaInicio}:00Z`,
+              fecha_hora_fin: `${fecha}T${horaFin}:00Z`,
+              estado: "PENDIENTE",
+              token_reprogramacion: null
+            })
+          });
+          await fetchSupabaseState();
         }
         closeModal();
-        loadInitialState();
         alert(`¡Turno reprogramado con prioridad para ${fecha} a las ${horaInicio}!`);
       } else {
-        attemptBooking(fecha, horaInicio);
+        await attemptBooking(fecha, horaInicio);
       }
     }
 
@@ -767,7 +862,7 @@
       document.getElementById('conflict-modal').classList.remove('open');
     }
 
-    function submitReview() {
+    async function submitReview() {
       const n = document.getElementById('rev-name').value.trim();
       const c = document.getElementById('rev-comment').value.trim();
       if (!n || !c) { alert("Escribe tu nombre y comentario."); return; }
@@ -775,7 +870,19 @@
         window.AndroidBridge.submitTestimonialJson(JSON.stringify({
           nombre: n, calificacion: reviewStars, comentario: c
         }));
-        loadInitialState();
+        setTimeout(() => window.refreshFromApp(), 350);
+      } else if (hasSupabase()) {
+        await fetch(`${SUPABASE_URL}/rest/v1/testimonios`, {
+          method: "POST",
+          headers: sbHeaders(),
+          body: JSON.stringify({
+            cliente_nombre: n,
+            calificacion: reviewStars,
+            comentario: c,
+            aprobado: true
+          })
+        });
+        await fetchSupabaseState();
       } else {
         appState.testimonials.unshift({ clienteNombre: n, calificacion: reviewStars, comentario: c });
         renderAll();
@@ -804,6 +911,9 @@
 
     window.addEventListener('DOMContentLoaded', () => {
       loadInitialState();
+      setInterval(() => {
+        if (!window.AndroidBridge && hasSupabase()) fetchSupabaseState();
+      }, 8000);
       setTimeout(() => {
         document.getElementById('splash-screen').classList.add('hide');
       }, 1800);

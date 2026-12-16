@@ -23,6 +23,9 @@ interface BarberDao {
     @Query("SELECT * FROM servicios ORDER BY id ASC")
     fun observeServices(): Flow<List<ServiceEntity>>
 
+    @Query("SELECT * FROM servicios ORDER BY id ASC")
+    suspend fun getServicesOnce(): List<ServiceEntity>
+
     @Query("SELECT COUNT(*) FROM servicios")
     suspend fun countServices(): Int
 
@@ -38,9 +41,18 @@ interface BarberDao {
     @Query("DELETE FROM servicios WHERE id = :id")
     suspend fun deleteService(id: Long)
 
+    @Query("SELECT * FROM servicios WHERE id = :id LIMIT 1")
+    suspend fun getServiceById(id: Long): ServiceEntity?
+
+    @Query("SELECT * FROM servicios WHERE remoteId = :remoteId LIMIT 1")
+    suspend fun findServiceByRemoteId(remoteId: Long): ServiceEntity?
+
     // Appointments
     @Query("SELECT * FROM citas ORDER BY fecha ASC, horaInicio ASC")
     fun observeAppointments(): Flow<List<AppointmentEntity>>
+
+    @Query("SELECT * FROM citas ORDER BY fecha ASC, horaInicio ASC")
+    suspend fun getAppointmentsOnce(): List<AppointmentEntity>
 
     @Query("SELECT COUNT(*) FROM citas")
     suspend fun countAppointments(): Int
@@ -57,12 +69,24 @@ interface BarberDao {
     @Query("SELECT * FROM citas WHERE tokenReprogramacion = :token LIMIT 1")
     suspend fun findByToken(token: String): AppointmentEntity?
 
+    @Query("SELECT * FROM citas WHERE remoteId = :remoteId LIMIT 1")
+    suspend fun findAppointmentByRemoteId(remoteId: Long): AppointmentEntity?
+
     // Blocks
     @Query("SELECT * FROM bloqueos_agenda ORDER BY fecha ASC, horaInicio ASC")
     fun observeBlocks(): Flow<List<AgendaBlockEntity>>
 
+    @Query("SELECT * FROM bloqueos_agenda ORDER BY fecha ASC, horaInicio ASC")
+    suspend fun getBlocksOnce(): List<AgendaBlockEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBlock(block: AgendaBlockEntity): Long
+
+    @Query("SELECT * FROM bloqueos_agenda WHERE id = :id LIMIT 1")
+    suspend fun getBlockById(id: Long): AgendaBlockEntity?
+
+    @Query("SELECT * FROM bloqueos_agenda WHERE remoteId = :remoteId LIMIT 1")
+    suspend fun findBlockByRemoteId(remoteId: Long): AgendaBlockEntity?
 
     @Query("DELETE FROM bloqueos_agenda WHERE id = :id")
     suspend fun deleteBlock(id: Long)
@@ -70,6 +94,9 @@ interface BarberDao {
     // Testimonials
     @Query("SELECT * FROM testimonios ORDER BY id DESC")
     fun observeTestimonials(): Flow<List<TestimonialEntity>>
+
+    @Query("SELECT * FROM testimonios ORDER BY id DESC")
+    suspend fun getTestimonialsOnce(): List<TestimonialEntity>
 
     @Query("SELECT COUNT(*) FROM testimonios")
     suspend fun countTestimonials(): Int
@@ -79,6 +106,9 @@ interface BarberDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTestimonials(testimonials: List<TestimonialEntity>)
+
+    @Query("SELECT * FROM testimonios WHERE remoteId = :remoteId LIMIT 1")
+    suspend fun findTestimonialByRemoteId(remoteId: Long): TestimonialEntity?
 
     // Gallery
     @Query("SELECT * FROM galeria_cortes ORDER BY createdAtEpoch DESC, id DESC")
@@ -92,6 +122,12 @@ interface BarberDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertGalleryItems(items: List<GalleryItemEntity>)
+
+    @Query("SELECT * FROM galeria_cortes WHERE id = :id LIMIT 1")
+    suspend fun getGalleryById(id: Long): GalleryItemEntity?
+
+    @Query("SELECT * FROM galeria_cortes WHERE remoteId = :remoteId LIMIT 1")
+    suspend fun findGalleryByRemoteId(remoteId: Long): GalleryItemEntity?
 
     @Query("DELETE FROM galeria_cortes WHERE id = :id")
     suspend fun deleteGalleryItem(id: Long)

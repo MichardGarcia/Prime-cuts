@@ -12,12 +12,14 @@ import com.example.data.remote.SupabaseAppointmentDto
 import com.example.data.remote.SupabaseBlockDto
 import com.example.data.remote.SupabaseClientDto
 import com.example.data.remote.SupabaseConfigDto
+import com.example.data.remote.SupabaseGalleryDto
 import com.example.data.remote.SupabaseNetworkClient
 import com.example.data.remote.SupabasePostgrestApi
 import com.example.data.remote.SupabaseServiceDto
 import com.example.data.remote.SupabaseTestimonialDto
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import retrofit2.Response
 import java.util.UUID
 
 sealed class BookingResult {
@@ -65,6 +67,14 @@ class BarberRepository(private val dao: BarberDao) {
     val blocksFlow: Flow<List<AgendaBlockEntity>> = dao.observeBlocks()
     val testimonialsFlow: Flow<List<TestimonialEntity>> = dao.observeTestimonials()
     val galleryFlow: Flow<List<GalleryItemEntity>> = dao.observeGallery()
+
+    private fun <T> Response<T>.requireBodyOrThrow(label: String): T? {
+        if (!isSuccessful) {
+            val err = errorBody()?.string()?.take(180).orEmpty()
+            throw IllegalStateException("$label HTTP ${code()}: $err")
+        }
+        return body()
+    }
 
     suspend fun ensureSeeded() {
         if (dao.getConfigOnce() == null) {
@@ -260,37 +270,170 @@ class BarberRepository(private val dao: BarberDao) {
     suspend fun syncWithSupabase(): String {
         val api = supabaseApi ?: return "Modo Local (Configura SUPABASE_URL y SUPABASE_ANON_KEY en Secrets)"
         return runCatching {
-            val configRes = api.getConfig()
-            val remoteConfig = configRes.body()?.firstOrNull()
+            val localConfig = dao.getConfigOnce() ?: SystemConfigEntity()
+
+            // 1. Configuracion Sistema
+            val remoteConfigs = api.getConfig().requireBodyOrThrow("configuracion_sistema").orEmpty()
+            val remoteConfig = remoteConfigs.firstOrNull()
             if (remoteConfig != null) {
-                val current = dao.getConfigOnce() ?: SystemConfigEntity()
                 dao.upsertConfig(
-                    current.copy(
+                    localConfig.copy(
                         tasaBcvBs = remoteConfig.tasaBcvBs,
-                        nombreBarberia = remoteConfig.nombreBarberia
+                        nombreBarberia = remoteConfig.nombreBarberia,
+                        totalCutsHistorical = remoteConfig.totalCortesHistoricos ?: localConfig.totalCutsHistorical
                     )
                 )
+            } else {
+                api.upsertConfig(
+                    SupabaseConfigDto(
+                        id = 1,
+                        tasaBcvBs = localConfig.tasaBcvBs,
+                        nombreBarberia = localConfig.nombreBarberia,
+                        totalCortesHistoricos = localConfig.totalCutsHistorical
+                    )
+                ).requireBodyOrThrow("upsert configuracion_sistema")
             }
-            val servicesRes = api.getServices()
-            val remoteServices = servicesRes.body().orEmpty()
-            if (remoteServices.isNotEmpty()) {
+
+            val effectiveRate = (remoteConfig?.tasaBcvBs ?: localConfig.tasaBcvBs)
+
+            // 2. Servicios (Bidireccional)
+            val remoteServices = api.getServices().requireBodyOrThrow("servicios").orEmpty()
+            if (remoteServices.isEmpty()) {
+                // Subir catálogo semilla local a Supabase la primera vez
+                dao.getServicesOnce().forEach { localSvc ->
+                    val inserted = api.insertService(
+                        SupabaseServiceDto(
+                            nombre = localSvc.nombre,
+                            descripcion = localSvc.descripcion,
+                            precioUsd = localSvc.precioUsd,
+                            precioBs = localSvc.precioBsEfectivo(effectiveRate),
+                            duracionMinutos = localSvc.duracionMinutos
+                        )
+                    ).requireBodyOrThrow("seed servicios")?.firstOrNull()
+                    if (inserted?.id != null) {
+                        dao.updateService(localSvc.copy(remoteId = inserted.id))
+                    }
+                }
+            } else {
                 remoteServices.forEach { dto ->
-                    dao.insertService(
-                        ServiceEntity(
-                            id = dto.id ?: 0L,
-                            nombre = dto.nombre,
-                            descripcion = dto.descripcion,
-                            precioUsd = dto.precioUsd,
-                            duracionMinutos = dto.duracionMinutos,
-                            iconKey = inferIconKey(dto.nombre)
+                    val rId = dto.id ?: return@forEach
+                    val existing = dao.findServiceByRemoteId(rId)
+                        ?: dao.getServicesOnce().firstOrNull { it.remoteId == null && it.nombre.equals(dto.nombre, ignoreCase = true) }
+                    val entity = ServiceEntity(
+                        id = existing?.id ?: 0L,
+                        remoteId = rId,
+                        nombre = dto.nombre,
+                        descripcion = dto.descripcion,
+                        precioUsd = dto.precioUsd,
+                        precioBsManual = existing?.precioBsManual,
+                        duracionMinutos = dto.duracionMinutos,
+                        iconKey = existing?.iconKey ?: inferIconKey(dto.nombre)
+                    )
+                    if (existing == null) dao.insertService(entity) else dao.updateService(entity)
+                }
+            }
+
+            // 3. Citas (Pull remoto -> local)
+            val remoteAppts = api.getAppointments().requireBodyOrThrow("citas").orEmpty()
+            remoteAppts.forEach { dto ->
+                val rId = dto.id ?: return@forEach
+                val (fecha, horaInicio) = parseIsoDateTime(dto.fechaHoraInicio)
+                val (_, horaFin) = parseIsoDateTime(dto.fechaHoraFin)
+                val existing = dao.findAppointmentByRemoteId(rId)
+                val entity = AppointmentEntity(
+                    id = existing?.id ?: 0L,
+                    remoteId = rId,
+                    clienteNombre = dto.clienteNombre?.takeIf { it.isNotBlank() }
+                        ?: existing?.clienteNombre
+                        ?: "Cliente Web #${dto.clienteId ?: rId}",
+                    clienteTelefono = dto.clienteTelefono?.takeIf { it.isNotBlank() }
+                        ?: existing?.clienteTelefono
+                        ?: "",
+                    clienteEmail = existing?.clienteEmail ?: "",
+                    servicioResumen = dto.servicioResumen?.takeIf { it.isNotBlank() }
+                        ?: existing?.servicioResumen
+                        ?: "Servicio Barbería",
+                    fecha = fecha,
+                    horaInicio = horaInicio,
+                    horaFin = horaFin,
+                    montoUsd = dto.montoUsd,
+                    montoBs = dto.montoBs,
+                    metodoPago = dto.metodoPago,
+                    estado = dto.estado,
+                    tokenReprogramacion = dto.tokenReprogramacion,
+                    fiadoSaldado = dto.fiadoSaldado ?: (dto.estado == AppointmentEntity.STATUS_PAGADO)
+                )
+                if (existing == null) dao.insertAppointment(entity) else dao.updateAppointment(entity)
+            }
+
+            // 4. Bloqueos de Agenda
+            val remoteBlocks = api.getBlocks().requireBodyOrThrow("bloqueos_agenda").orEmpty()
+            remoteBlocks.forEach { dto ->
+                val rId = dto.id ?: return@forEach
+                val (fecha, horaInicio) = parseIsoDateTime(dto.fechaInicio)
+                val (_, horaFin) = parseIsoDateTime(dto.fechaFin)
+                val existing = dao.findBlockByRemoteId(rId)
+                if (existing == null) {
+                    dao.insertBlock(
+                        AgendaBlockEntity(
+                            remoteId = rId,
+                            fecha = fecha,
+                            horaInicio = horaInicio,
+                            horaFin = horaFin,
+                            motivo = dto.motivo
                         )
                     )
                 }
             }
+
+            // 5. Testimonios
+            val remoteTestimonials = api.getTestimonials().requireBodyOrThrow("testimonios").orEmpty()
+            remoteTestimonials.forEach { dto ->
+                val rId = dto.id ?: return@forEach
+                val existing = dao.findTestimonialByRemoteId(rId)
+                if (existing == null) {
+                    dao.insertTestimonial(
+                        TestimonialEntity(
+                            remoteId = rId,
+                            clienteNombre = dto.clienteNombre?.takeIf { it.isNotBlank() } ?: "Cliente Web",
+                            calificacion = dto.calificacion,
+                            comentario = dto.comentario,
+                            aprobado = dto.aprobado,
+                            fechaTexto = "Web"
+                        )
+                    )
+                }
+            }
+
+            // 6. Galería
+            val remoteGallery = api.getGallery().requireBodyOrThrow("galeria_cortes").orEmpty()
+            remoteGallery.forEach { dto ->
+                val rId = dto.id ?: return@forEach
+                val existing = dao.findGalleryByRemoteId(rId)
+                if (existing == null) {
+                    dao.insertGalleryItem(
+                        GalleryItemEntity(
+                            remoteId = rId,
+                            titulo = dto.titulo,
+                            categoria = dto.categoria,
+                            imageUri = dto.imageUrl
+                        )
+                    )
+                }
+            }
+
             "Sincronizado con Supabase en tiempo real"
         }.getOrElse { err ->
-            "Local activo (Supabase: ${err.localizedMessage ?: "sin conexión"})"
+            "Error Supabase: ${err.localizedMessage ?: "revisa SQL y Secrets"}"
         }
+    }
+
+    private fun parseIsoDateTime(iso: String): Pair<String, String> {
+        // Expects e.g. "2026-12-15T14:00:00Z" or "2026-12-15T14:00:00+00:00"
+        val clean = iso.trim()
+        val datePart = if (clean.length >= 10) clean.substring(0, 10) else DateSlotUtils.todayIso()
+        val timePart = if (clean.length >= 16 && clean[10] == 'T') clean.substring(11, 16) else "09:00"
+        return datePart to timePart
     }
 
     private fun inferIconKey(name: String): String {
@@ -305,44 +448,85 @@ class BarberRepository(private val dao: BarberDao) {
         }
     }
 
-    suspend fun updateBcvRate(newRate: Double) {
+    suspend fun updateBcvRate(newRate: Double): String? {
         val current = dao.getConfigOnce() ?: SystemConfigEntity()
         val updated = current.copy(tasaBcvBs = newRate)
         dao.upsertConfig(updated)
-        runCatching {
-            supabaseApi?.upsertConfig(
+        return runCatching {
+            val api = supabaseApi ?: return null
+            api.upsertConfig(
                 SupabaseConfigDto(
                     id = 1,
                     tasaBcvBs = newRate,
-                    nombreBarberia = updated.nombreBarberia
+                    nombreBarberia = updated.nombreBarberia,
+                    totalCortesHistoricos = updated.totalCutsHistorical
                 )
-            )
-        }
+            ).requireBodyOrThrow("upsert configuracion_sistema")
+            // Also recalculate precio_bs in Supabase servicios
+            dao.getServicesOnce().forEach { svc ->
+                val rId = svc.remoteId
+                if (rId != null) {
+                    api.updateServiceById(
+                        idFilter = "eq.$rId",
+                        body = SupabaseServiceDto(
+                            nombre = svc.nombre,
+                            descripcion = svc.descripcion,
+                            precioUsd = svc.precioUsd,
+                            precioBs = svc.precioBsEfectivo(newRate),
+                            duracionMinutos = svc.duracionMinutos
+                        )
+                    )
+                }
+            }
+            null
+        }.getOrElse { it.localizedMessage }
     }
 
-    suspend fun saveService(service: ServiceEntity) {
+    suspend fun saveService(service: ServiceEntity): String? {
         val tasa = dao.getConfigOnce()?.tasaBcvBs ?: 46.50
-        if (service.id == 0L) {
+        val localId = if (service.id == 0L) {
             dao.insertService(service)
         } else {
             dao.updateService(service)
+            service.id
         }
-        runCatching {
-            supabaseApi?.insertService(
-                SupabaseServiceDto(
-                    id = if (service.id == 0L) null else service.id,
-                    nombre = service.nombre,
-                    descripcion = service.descripcion,
-                    precioUsd = service.precioUsd,
-                    precioBs = service.precioBsEfectivo(tasa),
-                    duracionMinutos = service.duracionMinutos
-                )
+        val savedLocal = dao.getServiceById(localId) ?: service.copy(id = localId)
+
+        return runCatching {
+            val api = supabaseApi ?: return null
+            val dto = SupabaseServiceDto(
+                nombre = savedLocal.nombre,
+                descripcion = savedLocal.descripcion,
+                precioUsd = savedLocal.precioUsd,
+                precioBs = savedLocal.precioBsEfectivo(tasa),
+                duracionMinutos = savedLocal.duracionMinutos
             )
-        }
+            if (savedLocal.remoteId == null) {
+                val created = api.insertService(dto)
+                    .requireBodyOrThrow("insert servicios")
+                    ?.firstOrNull()
+                if (created?.id != null) {
+                    dao.updateService(savedLocal.copy(remoteId = created.id))
+                }
+            } else {
+                api.updateServiceById(
+                    idFilter = "eq.${savedLocal.remoteId}",
+                    body = dto
+                ).requireBodyOrThrow("update servicios")
+            }
+            null
+        }.getOrElse { it.localizedMessage }
     }
 
-    suspend fun deleteService(id: Long) {
+    suspend fun deleteService(id: Long): String? {
+        val existing = dao.getServiceById(id)
         dao.deleteService(id)
+        return runCatching {
+            val api = supabaseApi ?: return null
+            val rId = existing?.remoteId ?: return null
+            api.deleteServiceById("eq.$rId").requireBodyOrThrow("delete servicios")
+            null
+        }.getOrElse { it.localizedMessage }
     }
 
     suspend fun bookAppointment(
@@ -395,7 +579,7 @@ class BarberRepository(private val dao: BarberDao) {
             clienteNombre = clienteNombre.trim(),
             clienteTelefono = clienteTelefono.trim(),
             clienteEmail = clienteEmail.trim(),
-            servicioResumen = selectedServices.joinToString(" + ") { it.nombre },
+            servicioResumen = selectedServices.joinToString(" + ") { it.nombre }.ifBlank { "Corte" },
             fecha = fecha,
             horaInicio = horaInicio,
             horaFin = horaFin,
@@ -405,7 +589,7 @@ class BarberRepository(private val dao: BarberDao) {
             estado = AppointmentEntity.STATUS_PENDIENTE
         )
         val id = dao.insertAppointment(newEntity)
-        val saved = newEntity.copy(id = id)
+        var saved = newEntity.copy(id = id)
 
         runCatching {
             val api = supabaseApi ?: return@runCatching
@@ -416,20 +600,28 @@ class BarberRepository(private val dao: BarberDao) {
                     email = saved.clienteEmail.ifBlank { null },
                     totalCortes = 1
                 )
-            )
-            val clientId = clientRes.body()?.firstOrNull()?.id
-            api.insertAppointment(
+            ).requireBodyOrThrow("insert clientes")
+            val clientId = clientRes?.firstOrNull()?.id
+            val createdAppt = api.insertAppointment(
                 SupabaseAppointmentDto(
                     clienteId = clientId,
                     barberoId = 1,
+                    clienteNombre = saved.clienteNombre,
+                    clienteTelefono = saved.clienteTelefono,
+                    servicioResumen = saved.servicioResumen,
                     fechaHoraInicio = "${saved.fecha}T${saved.horaInicio}:00Z",
                     fechaHoraFin = "${saved.fecha}T${saved.horaFin}:00Z",
                     montoUsd = saved.montoUsd,
                     montoBs = saved.montoBs,
                     metodoPago = null,
-                    estado = saved.estado
+                    estado = saved.estado,
+                    fiadoSaldado = false
                 )
-            )
+            ).requireBodyOrThrow("insert citas")?.firstOrNull()
+            if (createdAppt?.id != null) {
+                saved = saved.copy(remoteId = createdAppt.id)
+                dao.updateAppointment(saved)
+            }
         }
         return BookingResult.Confirmed(saved)
     }
@@ -437,29 +629,59 @@ class BarberRepository(private val dao: BarberDao) {
     suspend fun payAppointmentOneTap(
         appointment: AppointmentEntity,
         metodoPago: String
-    ) {
+    ): String? {
         val newStatus = if (metodoPago == AppointmentEntity.PAY_FIADO) {
             AppointmentEntity.STATUS_FIADO
         } else {
             AppointmentEntity.STATUS_PAGADO
         }
+        val fiadoSaldado = metodoPago != AppointmentEntity.PAY_FIADO
         val updated = appointment.copy(
             metodoPago = metodoPago,
             estado = newStatus,
-            fiadoSaldado = metodoPago != AppointmentEntity.PAY_FIADO
+            fiadoSaldado = fiadoSaldado
         )
         dao.updateAppointment(updated)
 
+        var newTotalCuts: Int? = null
         if (newStatus == AppointmentEntity.STATUS_PAGADO) {
             val config = dao.getConfigOnce() ?: SystemConfigEntity()
-            dao.upsertConfig(config.copy(totalCutsHistorical = config.totalCutsHistorical + 1))
+            newTotalCuts = config.totalCutsHistorical + 1
+            dao.upsertConfig(config.copy(totalCutsHistorical = newTotalCuts))
         }
+
+        return runCatching {
+            val api = supabaseApi ?: return null
+            val rId = updated.remoteId
+            if (rId != null) {
+                api.patchAppointmentById(
+                    idFilter = "eq.$rId",
+                    body = mapOf(
+                        "metodo_pago" to metodoPago,
+                        "estado" to newStatus,
+                        "fiado_saldado" to fiadoSaldado
+                    )
+                ).requireBodyOrThrow("patch citas pago")
+            }
+            if (newTotalCuts != null) {
+                val cfg = dao.getConfigOnce() ?: SystemConfigEntity()
+                api.upsertConfig(
+                    SupabaseConfigDto(
+                        id = 1,
+                        tasaBcvBs = cfg.tasaBcvBs,
+                        nombreBarberia = cfg.nombreBarberia,
+                        totalCortesHistoricos = newTotalCuts
+                    )
+                )
+            }
+            null
+        }.getOrElse { it.localizedMessage }
     }
 
     suspend fun settleFiadoAccount(
         appointment: AppointmentEntity,
         paymentMethod: String
-    ) {
+    ): String? {
         val updated = appointment.copy(
             metodoPago = paymentMethod,
             estado = AppointmentEntity.STATUS_PAGADO,
@@ -467,7 +689,32 @@ class BarberRepository(private val dao: BarberDao) {
         )
         dao.updateAppointment(updated)
         val config = dao.getConfigOnce() ?: SystemConfigEntity()
-        dao.upsertConfig(config.copy(totalCutsHistorical = config.totalCutsHistorical + 1))
+        val newCuts = config.totalCutsHistorical + 1
+        dao.upsertConfig(config.copy(totalCutsHistorical = newCuts))
+
+        return runCatching {
+            val api = supabaseApi ?: return null
+            val rId = updated.remoteId
+            if (rId != null) {
+                api.patchAppointmentById(
+                    idFilter = "eq.$rId",
+                    body = mapOf(
+                        "metodo_pago" to paymentMethod,
+                        "estado" to AppointmentEntity.STATUS_PAGADO,
+                        "fiado_saldado" to true
+                    )
+                ).requireBodyOrThrow("patch citas fiado")
+            }
+            api.upsertConfig(
+                SupabaseConfigDto(
+                    id = 1,
+                    tasaBcvBs = config.tasaBcvBs,
+                    nombreBarberia = config.nombreBarberia,
+                    totalCortesHistoricos = newCuts
+                )
+            )
+            null
+        }.getOrElse { it.localizedMessage }
     }
 
     suspend fun triggerEmergencyBlock(
@@ -484,7 +731,22 @@ class BarberRepository(private val dao: BarberDao) {
             motivo = motivo.ifBlank { "Emergencia del barbero" }
         )
         val blockId = dao.insertBlock(block)
-        val savedBlock = block.copy(id = blockId)
+        var savedBlock = block.copy(id = blockId)
+
+        runCatching {
+            val api = supabaseApi ?: return@runCatching
+            val remoteBlock = api.insertBlock(
+                SupabaseBlockDto(
+                    fechaInicio = "${fecha}T${horaInicio}:00Z",
+                    fechaFin = "${fecha}T${horaFin}:00Z",
+                    motivo = savedBlock.motivo
+                )
+            ).requireBodyOrThrow("insert bloqueos_agenda")?.firstOrNull()
+            if (remoteBlock?.id != null) {
+                savedBlock = savedBlock.copy(remoteId = remoteBlock.id)
+                dao.insertBlock(savedBlock)
+            }
+        }
 
         val bStart = DateSlotUtils.toMinutes(horaInicio)
         val bEnd = DateSlotUtils.toMinutes(horaFin)
@@ -516,28 +778,32 @@ class BarberRepository(private val dao: BarberDao) {
                 )
             )
             runCatching {
-                supabaseApi?.patchAppointmentByToken(
-                    tokenFilter = "eq.$token",
-                    body = mapOf("estado" to AppointmentEntity.STATUS_REPROGRAMAR, "token_reprogramacion" to token)
-                )
+                val api = supabaseApi ?: return@runCatching
+                val rId = appt.remoteId
+                if (rId != null) {
+                    api.patchAppointmentById(
+                        idFilter = "eq.$rId",
+                        body = mapOf(
+                            "estado" to AppointmentEntity.STATUS_REPROGRAMAR,
+                            "token_reprogramacion" to token
+                        )
+                    )
+                }
             }
-        }
-
-        runCatching {
-            supabaseApi?.insertBlock(
-                SupabaseBlockDto(
-                    fechaInicio = "${fecha}T${horaInicio}:00Z",
-                    fechaFin = "${fecha}T${horaFin}:00Z",
-                    motivo = savedBlock.motivo
-                )
-            )
         }
 
         return EmergencyBlockReport(savedBlock, previews)
     }
 
-    suspend fun removeBlock(blockId: Long) {
+    suspend fun removeBlock(blockId: Long): String? {
+        val existing = dao.getBlockById(blockId)
         dao.deleteBlock(blockId)
+        return runCatching {
+            val api = supabaseApi ?: return null
+            val rId = existing?.remoteId ?: return null
+            api.deleteBlockById("eq.$rId").requireBodyOrThrow("delete bloqueos_agenda")
+            null
+        }.getOrElse { it.localizedMessage }
     }
 
     suspend fun getAppointmentByToken(token: String): AppointmentEntity? =
@@ -547,6 +813,7 @@ class BarberRepository(private val dao: BarberDao) {
         appointment: AppointmentEntity,
         newSlot: TimeSlotOption
     ) {
+        val tokenBefore = appointment.tokenReprogramacion
         val updated = appointment.copy(
             fecha = newSlot.fecha,
             horaInicio = newSlot.horaInicio,
@@ -555,6 +822,20 @@ class BarberRepository(private val dao: BarberDao) {
             tokenReprogramacion = null
         )
         dao.updateAppointment(updated)
+        runCatching {
+            val api = supabaseApi ?: return@runCatching
+            val body = mapOf(
+                "fecha_hora_inicio" to "${newSlot.fecha}T${newSlot.horaInicio}:00Z",
+                "fecha_hora_fin" to "${newSlot.fecha}T${newSlot.horaFin}:00Z",
+                "estado" to AppointmentEntity.STATUS_PENDIENTE,
+                "token_reprogramacion" to null
+            )
+            if (updated.remoteId != null) {
+                api.patchAppointmentById("eq.${updated.remoteId}", body)
+            } else if (!tokenBefore.isNullOrBlank()) {
+                api.patchAppointmentByToken("eq.$tokenBefore", body)
+            }
+        }
     }
 
     suspend fun addTestimonial(
@@ -569,30 +850,53 @@ class BarberRepository(private val dao: BarberDao) {
             aprobado = true,
             fechaTexto = "Hoy"
         )
-        dao.insertTestimonial(item)
+        val localId = dao.insertTestimonial(item)
         runCatching {
-            supabaseApi?.insertTestimonial(
+            val api = supabaseApi ?: return@runCatching
+            val created = api.insertTestimonial(
                 SupabaseTestimonialDto(
-                    clienteId = 1,
+                    clienteId = null,
+                    clienteNombre = item.clienteNombre,
                     calificacion = item.calificacion,
-                    comentario = "${item.clienteNombre}: ${item.comentario}",
+                    comentario = item.comentario,
                     aprobado = true
                 )
-            )
+            ).requireBodyOrThrow("insert testimonios")?.firstOrNull()
+            if (created?.id != null) {
+                dao.insertTestimonial(item.copy(id = localId, remoteId = created.id))
+            }
         }
     }
 
     suspend fun addGalleryPhoto(titulo: String, categoria: String, imageUri: String) {
-        dao.insertGalleryItem(
-            GalleryItemEntity(
-                titulo = titulo.ifBlank { "Corte Prime Studio" },
-                categoria = categoria.ifBlank { "Degradados" },
-                imageUri = imageUri
-            )
+        val localItem = GalleryItemEntity(
+            titulo = titulo.ifBlank { "Corte Prime Studio" },
+            categoria = categoria.ifBlank { "Degradados" },
+            imageUri = imageUri
         )
+        val localId = dao.insertGalleryItem(localItem)
+        runCatching {
+            val api = supabaseApi ?: return@runCatching
+            val created = api.insertGalleryItem(
+                SupabaseGalleryDto(
+                    titulo = localItem.titulo,
+                    categoria = localItem.categoria,
+                    imageUrl = imageUri
+                )
+            ).requireBodyOrThrow("insert galeria_cortes")?.firstOrNull()
+            if (created?.id != null) {
+                dao.insertGalleryItem(localItem.copy(id = localId, remoteId = created.id))
+            }
+        }
     }
 
     suspend fun deleteGalleryPhoto(id: Long) {
+        val existing = dao.getGalleryById(id)
         dao.deleteGalleryItem(id)
+        runCatching {
+            val api = supabaseApi ?: return@runCatching
+            val rId = existing?.remoteId ?: return@runCatching
+            api.deleteGalleryById("eq.$rId")
+        }
     }
 }

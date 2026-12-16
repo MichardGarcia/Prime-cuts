@@ -14,7 +14,7 @@ import androidx.room.RoomDatabase
         TestimonialEntity::class,
         GalleryItemEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class PrimeCutsDatabase : RoomDatabase() {
@@ -30,7 +30,10 @@ abstract class PrimeCutsDatabase : RoomDatabase() {
                     context.applicationContext,
                     PrimeCutsDatabase::class.java,
                     "prime_cuts_barber.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

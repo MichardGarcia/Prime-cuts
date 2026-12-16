@@ -15,18 +15,15 @@ import com.example.data.local.PrimeCutsDatabase
 import com.example.data.local.ServiceEntity
 import com.example.data.local.SystemConfigEntity
 import com.example.data.local.TestimonialEntity
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-
-enum class AppMode {
-    CLIENT_PORTAL,
-    BARBER_ADMIN
-}
 
 enum class AdminTab {
     INICIO,
@@ -67,7 +64,7 @@ class PrimeCutsViewModel(application: Application) : AndroidViewModel(applicatio
     private val repository = BarberRepository(dao)
 
     private val _supabaseStatus = MutableStateFlow(
-        if (repository.isSupabaseEnabled) "Conectado a Supabase" else "Modo Local (Supabase listo para configurar)"
+        if (repository.isSupabaseEnabled) "Conectando a Supabase..." else "Modo Local (Configura SUPABASE_URL y SUPABASE_ANON_KEY en Secrets)"
     )
 
     private val _conflictPopup = MutableStateFlow(ConflictPopupState())
@@ -143,6 +140,12 @@ class PrimeCutsViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.ensureSeeded()
             _supabaseStatus.value = repository.syncWithSupabase()
+            if (repository.isSupabaseEnabled) {
+                while (isActive) {
+                    delay(10_000)
+                    _supabaseStatus.value = repository.syncWithSupabase()
+                }
+            }
         }
     }
 
@@ -168,8 +171,10 @@ class PrimeCutsViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun syncSupabaseNow() {
         viewModelScope.launch {
-            _supabaseStatus.value = "Sincronizando..."
-            _supabaseStatus.value = repository.syncWithSupabase()
+            _supabaseStatus.value = "Sincronizando con Supabase..."
+            val status = repository.syncWithSupabase()
+            _supabaseStatus.value = status
+            _toastMessage.value = status
         }
     }
 
@@ -283,19 +288,23 @@ class PrimeCutsViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun payAppointmentOneTap(appointment: AppointmentEntity, metodoPago: String) {
         viewModelScope.launch {
-            repository.payAppointmentOneTap(appointment, metodoPago)
-            _toastMessage.value = if (metodoPago == AppointmentEntity.PAY_FIADO) {
-                "Registrado en Cuentas por Cobrar (Fiado)."
-            } else {
-                "Cobro registrado • Caja actualizada."
+            val syncErr = repository.payAppointmentOneTap(appointment, metodoPago)
+            _toastMessage.value = when {
+                syncErr != null -> "Guardado local (error Supabase: $syncErr)"
+                metodoPago == AppointmentEntity.PAY_FIADO -> "Registrado en Cuentas por Cobrar (Fiado)."
+                else -> "Cobro registrado • Caja actualizada en Supabase."
             }
         }
     }
 
     fun settleFiado(appointment: AppointmentEntity, paymentMethod: String) {
         viewModelScope.launch {
-            repository.settleFiadoAccount(appointment, paymentMethod)
-            _toastMessage.value = "Cuenta de ${appointment.clienteNombre} saldada."
+            val syncErr = repository.settleFiadoAccount(appointment, paymentMethod)
+            _toastMessage.value = if (syncErr != null) {
+                "Saldado local (error Supabase: $syncErr)"
+            } else {
+                "Cuenta de ${appointment.clienteNombre} saldada."
+            }
         }
     }
 
@@ -306,22 +315,34 @@ class PrimeCutsViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         viewModelScope.launch {
-            repository.updateBcvRate(parsed)
-            _toastMessage.value = "Tasa BCV actualizada a Bs. ${String.format("%.2f", parsed)}"
+            val syncErr = repository.updateBcvRate(parsed)
+            _toastMessage.value = if (syncErr != null) {
+                "Tasa local actualizada (error Supabase: $syncErr)"
+            } else {
+                "Tasa BCV actualizada a Bs. ${String.format("%.2f", parsed)}"
+            }
         }
     }
 
     fun saveService(service: ServiceEntity) {
         viewModelScope.launch {
-            repository.saveService(service)
-            _toastMessage.value = "Servicio guardado correctamente."
+            val syncErr = repository.saveService(service)
+            _toastMessage.value = if (syncErr != null) {
+                "Servicio guardado local (error Supabase: $syncErr)"
+            } else {
+                "Servicio guardado y sincronizado."
+            }
         }
     }
 
     fun deleteService(id: Long) {
         viewModelScope.launch {
-            repository.deleteService(id)
-            _toastMessage.value = "Servicio eliminado."
+            val syncErr = repository.deleteService(id)
+            _toastMessage.value = if (syncErr != null) {
+                "Eliminado local (error Supabase: $syncErr)"
+            } else {
+                "Servicio eliminado."
+            }
         }
     }
 
@@ -345,8 +366,12 @@ class PrimeCutsViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun removeBlock(id: Long) {
         viewModelScope.launch {
-            repository.removeBlock(id)
-            _toastMessage.value = "Bloqueo de agenda eliminado."
+            val syncErr = repository.removeBlock(id)
+            _toastMessage.value = if (syncErr != null) {
+                "Bloqueo quitado local (error Supabase: $syncErr)"
+            } else {
+                "Bloqueo de agenda eliminado."
+            }
         }
     }
 
